@@ -1,0 +1,48 @@
+# Generated essay workspaces
+workspace/
+
+# Rendered frames
+frames/
+**/frames/
+preview/
+**/preview/
+frame_*.png
+
+# Audio deliverables and intermediates
+audio/
+**/audio/
+*.wav
+*.mp3
+*.flac
+*.m4a
+*.aac
+*.ogg
+*.opus
+
+# Video deliverables
+*.mp4
+*.mov
+*.webm
+*.mkv
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local tooling / OS junk
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Unrelated local scratch files in this folder (not part of the skills repo)
+/3dpromptskill.md.markdown
+/educational_animation_guide.md
+/gameplay improvments.png
+/vending-machine-secret/
