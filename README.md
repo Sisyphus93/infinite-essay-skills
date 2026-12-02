@@ -2,7 +2,7 @@
 
 A set of five composable [Agent Skills](https://agents.md) that turn any topic into a deterministic, code-computed audiovisual essay: a recursive 7-act script, real mathematical simulations, a live Telemetry-Noir HUD, a synthesized ambient score with data sonification, and a final muxed MP4.
 
-These skills are modeled on — and deeply indebted to — **[*The Point at Infinity* by Ryan Allen](https://youtu.be/M_cSeqG8PEk)**. That film's recursive structure, aphoristic narration, telemetry HUD, and "one loop, one universe, one mind" arc are the structural and aesthetic inspiration for this pipeline. This repository is an independent, unaffiliated implementation of those ideas as reusable agent instructions.
+These skills are modeled on — and deeply indebted to — **[by Ryan Allen](https://youtu.be/M_cSeqG8PEk)**. That film's recursive structure, aphoristic narration, telemetry HUD, and "one loop, one universe, one mind" arc are the structural and aesthetic inspiration for this pipeline. This repository is an independent, unaffiliated implementation of those ideas as reusable agent instructions.
 
 ## The Skills
 
@@ -112,4 +112,4 @@ Generated artifacts are written under `workspace/` and are intentionally git-ign
 
 ## Credit
 
-Structural and aesthetic inspiration: **[*The Point at Infinity*](https://youtu.be/M_cSeqG8PEk) by Ryan Allen**. Please watch the original film. These skills are an homage and a toolkit, not a substitute for it.
+Structural and aesthetic inspiration: **[by Ryan Allen](https://youtu.be/M_cSeqG8PEk)**. Please watch the original film. These skills are an homage and a toolkit, not a substitute for it.
