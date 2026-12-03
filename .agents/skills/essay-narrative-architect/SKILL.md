@@ -75,7 +75,8 @@ Build `3–7` acts (`act_0` through `act_{N-1}`) with topic-native `hud_chapter_
    - Support silent breathing beats (`vo_text: ""`, `lead_in_sec: 0.0`, `hold_after_sec: 2.5–4.0`) for pure visual/audio transitions.
 3. **Viewer-Facing Beat Headlines (Required in `silent_visual` Mode):**
    - Give beats a crisp `headline` (`2–6` words, e.g., `"FLOW HAS A CEILING."`) and optional `subheadline` (`<= 8` words) so the visual carries its takeaway cleanly even without voiceover (optional in `narrated` mode when voice carries the point).
-4. **Transition Continuity:**
+4. **Shared System Thread & Transition Continuity:**
+   - Carry one persistent core simulation, dataset, or spatial model across beats where possible (zooming in, projecting into phase space, slicing, or A/B testing that same system) rather than inventing unrelated slide graphics per beat.
    - Use `fade_from_black` only on `act_0_beat_01` (opening). Use `cross_dissolve`, `camera_pan`, `zoom_focus`, `split_wipe`, or `camera_pullback` between inner beats so the film flows without blackouts.
 5. **Duration Budget Calibration:**
    - Estimate initial VO duration with `est_vo_sec = max(1.5, word_count / 2.3)` when `vo_text` is non-empty, else `0.0`.
