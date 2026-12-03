@@ -87,6 +87,8 @@ def validate_script(ws: Path, bp: dict | None, errors: list[str], warnings: list
         warnings.append(f"02_script.json has {len(acts)} acts (recommended 3-7)")
 
     est_total = 0.0
+    is_silent = bool(bp and bp.get("mode") == "silent_visual")
+    beat_index = 0
     for act in acts:
         for beat in act.get("beats", []):
             bid = beat.get("beat_id", "<unknown>")
@@ -102,10 +104,15 @@ def validate_script(ws: Path, bp: dict | None, errors: list[str], warnings: list
                 warnings.append(f"{bid}: footnote exceeds 90 chars ({len(footnote)})")
             if not beat.get("telemetry_metrics"):
                 warnings.append(f"{bid}: telemetry_metrics is empty")
+            if is_silent and not (beat.get("headline") or "").strip():
+                warnings.append(f"{bid}: silent_visual mode should include a concise viewer 'headline'")
+            if beat_index > 0 and beat.get("transition_in") == "fade_from_black":
+                warnings.append(f"{bid}: avoid mid-essay 'fade_from_black' (use cross_dissolve/pan)")
 
             vo_text = (beat.get("vo_text") or "").strip()
             est_vo = max(1.5, len(vo_text.split()) / 2.3) if vo_text else 0.0
             est_total += float(beat.get("lead_in_sec", 0.0)) + est_vo + float(beat.get("hold_after_sec", 0.0))
+            beat_index += 1
 
     if bp and bp.get("target_duration_sec"):
         target = float(bp["target_duration_sec"])

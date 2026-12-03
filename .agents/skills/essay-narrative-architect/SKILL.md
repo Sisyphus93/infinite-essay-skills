@@ -73,10 +73,14 @@ Build `3–7` acts (`act_0` through `act_{N-1}`) with topic-native `hud_chapter_
    - Average `6–14` words per sentence. Zero conversational filler (*"Today we'll explore..."*, *"In this video..."*).
    - Use short anchor statements (`2–5` words) followed by `hold_after_sec` (`1.2–2.8s`) after key turns.
    - Support silent breathing beats (`vo_text: ""`, `lead_in_sec: 0.0`, `hold_after_sec: 2.5–4.0`) for pure visual/audio transitions.
-3. **Duration Budget Calibration:**
+3. **Viewer-Facing Beat Headlines (Required in `silent_visual` Mode):**
+   - Give beats a crisp `headline` (`2–6` words, e.g., `"FLOW HAS A CEILING."`) and optional `subheadline` (`<= 8` words) so the visual carries its takeaway cleanly even without voiceover (optional in `narrated` mode when voice carries the point).
+4. **Transition Continuity:**
+   - Use `fade_from_black` only on `act_0_beat_01` (opening). Use `cross_dissolve`, `camera_pan`, `zoom_focus`, `split_wipe`, or `camera_pullback` between inner beats so the film flows without blackouts.
+5. **Duration Budget Calibration:**
    - Estimate initial VO duration with `est_vo_sec = max(1.5, word_count / 2.3)` when `vo_text` is non-empty, else `0.0`.
    - Ensure total estimated runtime `sum(lead_in_sec + est_vo_sec + hold_after_sec)` lands within `±15%` of `target_duration_sec` in `01_blueprint.json`.
-4. **Epistemic Honesty Rail:**
+6. **Epistemic Honesty Rail:**
    - Attach a concise `footnote` (`<= 90` chars) and `epistemic_tag` to beats making empirical, historical, or comparative claims:
      - `verified`: Name + year/source (`"Framingham Heart Study cohort data, 1948–present"`).
      - `disputed`: Append `"— disputed"`.
@@ -102,6 +106,8 @@ Every beat must specify a `visual_model` (chosen from the 6 visual families in `
         {
           "beat_id": "act_0_beat_01",
           "visual_model": "discrete_network",
+          "headline": "<CRISP VIEWER HEADLINE>",
+          "subheadline": "<Optional 1-line framing subheadline>",
           "visual_directive": "<Exact spatial action, elements, camera motion, and parameter change>",
           "telemetry_metrics": ["ACTIVE_NODES", "THROUGHPUT"],
           "vo_text": "<Concise, domain-specific narration line.>",

@@ -40,7 +40,7 @@ Never hardcode one default timbre or scale for every topic. Read `sonic_palette`
    - Scan both `events[]` and `audio_cues[]` in `04_telemetry.jsonl` at `sample_idx = int(frame / fps * sample_rate)`, synthesizing each trigger using the active `timbre_family` and `scale_mode`:
      - `calm_entry`: Gentle harmonic swell (`1.8s`).
      - `pulse_tick`: Crisp `10–18ms` bandpassed transient aligned to `pitch_hint`; auto-thin or compress gain above `20/sec` so dense bursts stay clean.
-     - `tension_rise`: Rising filtered harmonic sweep (`1.2–2.0s`).
+     - `tension_rise`: Soft filtered noise/harmonic lift (`1.2–2.0s`, capped `<= -12 dB` below the bed and low-passed below `2.2 kHz` so it never sounds siren-like).
      - `state_shift`: Stereo-panned tonal shift (`1.0–1.5s`).
      - `converge`: Consonant interval shimmer (`1.4s`).
      - `diverge`: Subtle detuned widening interval (`1.4s`).
@@ -56,7 +56,7 @@ Never hardcode one default timbre or scale for every topic. Read `sonic_palette`
 
 ## DSP & Headroom Guardrails
 
-- Apply `>= 5ms` cosine fade-in/fade-out envelopes on every triggered voice to prevent clicks.
+- Apply `>= 5ms` cosine fade-in/fade-out envelopes on every triggered voice to prevent clicks (`>= 150ms` attack/release on risers/swells).
 - If `timeline.mode == "narrated"`, gently carve `-2.5 dB` around `900 Hz – 2.5 kHz` on the harmonic bed so speech sits cleanly above the score.
 - High-pass non-bass layers at `85 Hz`.
 - Peak-normalize `audio/score.wav` to `-3.0 dBFS` and assert `np.isfinite(audio).all()` before writing.

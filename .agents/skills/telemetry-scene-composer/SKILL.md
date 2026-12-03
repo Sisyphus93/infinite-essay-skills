@@ -61,6 +61,8 @@ Compute frame bounds sequentially (`fps = 60` final, or `30` in `--draft`):
       "beat_id": "act_0_beat_01",
       "act_id": "act_0",
       "visual_model": "discrete_network",
+      "headline": "<CRISP VIEWER HEADLINE>",
+      "subheadline": "<Optional 1-line subheadline>",
       "visual_directive": "<Exact spatial directive from script>",
       "telemetry_metrics": ["ACTIVE_NODES", "THROUGHPUT"],
       "vo_text": "<Narration line or empty string>",
@@ -104,14 +106,21 @@ Use the signature Telemetry-Noir palette while pulling `primary_accent` and `sec
 
 Implement automatic font fallback discovery across the lists above so missing fonts never raise exceptions.
 
-## Step 3: 4-Corner Telemetry HUD & Citation Rail
+## Step 3: Resolution-Independent 4-Corner HUD, Headlines & Citation Rail
 
-Reserve `48px` outer safe margins at `1920x1080` (scaled proportionally for `720p`/`4K`). Keep HUD opacity restrained (`~0.78` primary, `~0.48` muted) so central graphics dominate:
-1. **Top-Left:** Line 1: `<ESSAY TITLE>` (`11px` mono uppercase). Line 2: `<hud_chapter_label>` (`11px` mono muted).
+**Resolution-Independent Scaling Rule (Critical):**
+Compute `scale = height / 1080.0` and define every margin, font size, stroke width, and diagram coordinate proportionally (or in normalized `[0.0, 1.0]` canvas coordinates). Never hardcode `720p` or `1080p` pixel constants—`render_frames.py` must scale identically across `720p` (`--draft`), `1080p`, `1440p`, and `4K`.
+
+**No Internal Schema Leaks:**
+Never display internal pipeline keys (`visual_model`, `epistemic_tag`, `act_0`, raw `t_sim=...` debug dumps) inside the HUD. Measure text widths via Cairo `text_extents` before drawing so adjacent HUD strings never overlap.
+
+Reserve `48 * scale` outer safe margins (`48px` at `1080p`). Keep HUD opacity restrained (`~0.78` primary, `~0.48` muted) so central graphics dominate:
+1. **Top-Left:** Line 1: `<ESSAY TITLE>` (`11 * scale` px mono uppercase). Line 2: `<hud_chapter_label>` (`11 * scale` px mono muted).
 2. **Top-Right:** Minimal circular progress indicator filled proportionally to `frame / total_frames`, next to `FRAME {frame:06d} / {total_frames:06d}` and `TC {hh:02d}:{mm:02d}:{ss:02d}:{ff:02d}`.
-3. **Bottom-Left (Live Domain Telemetry):** `2–4` live variables defined in `beat.telemetry_metrics`, computed straight from the active simulation/data model in topic-authentic units (e.g., `CONGESTION = 74.2 %`, `TEMP = 31.8 °C`, `LATENCY = 42 ms`).
-4. **Bottom-Right (Scale / Coordinate Anchor):** Active domain scale or frame reference (e.g., `WINDOW = 1950–2025`, `SCALE = 1 : 250 km`, `N = 1,024 AGENTS`).
-5. **Bottom-Center (Citation Rail):** Centered `11px` muted text displaying `beat.footnote` (faded smoothly over `0.4s` in/out), constrained within `60%` viewport width so it never touches the bottom-left or bottom-right HUD blocks.
+3. **Upper Safe Band (Viewer-Facing Headline):** Whenever `beat.headline` is present (and **always** in `silent_visual` mode), render `beat.headline` (`display_sans`) and optional `beat.subheadline` (`ink_muted`) cleanly above the main visualization (`y ≈ 11%–18%` of viewport height, clear of top HUD margins).
+4. **Bottom-Left (Live Domain Telemetry):** `2–4` clean `LABEL = VALUE UNIT` rows defined in `beat.telemetry_metrics`, computed straight from the active simulation/data model (e.g., `CONGESTION = 74.2 %`, `TEMP = 31.8 °C`, `LATENCY = 42 ms`).
+5. **Bottom-Right (Scale / Coordinate Anchor):** Active domain scale or frame reference (e.g., `WINDOW = 1950–2025`, `SCALE = 1 : 250 km`, `N = 1,024 AGENTS`).
+6. **Bottom-Center (Citation Rail):** Centered `11 * scale` px muted text displaying `beat.footnote` (faded smoothly over `0.4s` in/out), constrained within `56%` viewport width so it never collides with bottom-left or bottom-right telemetry.
 
 ## Step 4: Topic-Adaptive Visual Families & Time-Invariant Choreography
 
@@ -129,9 +138,9 @@ Build domain-authentic procedural visualizers tailored to `beat.visual_model` fr
 5. `spatial_schematic`: Procedural contour/elevation slices, mechanical or anatomical cross-sections, architectural stress grids, timeline ribbons.
 6. `comparative_split`: Synchronized side-by-side parameter comparisons, kinetic typographic callouts, structural matrices (reserved for contrast anchors, always animated).
 
-**Bloom & Compositing:** Render crisp `1–2px` vector strokes into an RGBA buffer, extract bright strokes/accents, apply lightweight dual-radius Gaussian glow (`sigma = 4, 14` scaled to resolution), and composite over `bg_void`.
+**Bloom & Compositing:** Render crisp `max(1.0, 1.5 * scale)` px vector strokes into an RGBA buffer, extract bright strokes/accents, apply lightweight dual-radius Gaussian glow (`sigma = 4 * scale, 14 * scale`), and composite over `bg_void`.
 
-**Smooth Transitions:** Support clean, general transitions (`fade_from_black`, `cross_dissolve`, `camera_pan`, `zoom_focus`, `split_wipe`, `camera_pullback`) interpolated over `0.4–0.9s` across beat boundaries.
+**Smooth Transitions (No Mid-Essay Blackouts):** Reserve `fade_from_black` strictly for `act_0_beat_01` (opening) and optional final fade-out. Across all inner beat and act boundaries, interpolate smoothly over `0.4–0.9s` using `cross_dissolve`, `camera_pan`, `zoom_focus`, `split_wipe`, or `camera_pullback` without dropping to blank black frames.
 
 ## Step 5: Emit Per-Frame Telemetry (`04_telemetry.jsonl`)
 
