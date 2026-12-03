@@ -1,38 +1,40 @@
 # Infinite Essay Skills
 
-A set of five composable [Agent Skills](https://agents.md) that turn any topic into a deterministic, code-computed audiovisual essay: a recursive 7-act script, real mathematical simulations, a live Telemetry-Noir HUD, a synthesized ambient score with data sonification, and a final muxed MP4.
+A set of five composable [Agent Skills](https://agents.md) that turn **any topic** into a deterministic, code-computed audiovisual essay in a crisp **Telemetry-Noir** documentary aesthetic: a topic-native multi-act script, domain-authentic procedural visuals, a 4-corner live HUD, a synthesized score driven by telemetry, and a final muxed MP4.
 
-These skills are modeled on — and deeply indebted to — **[by Ryan Allen](https://youtu.be/M_cSeqG8PEk)**. That film's recursive structure, aphoristic narration, telemetry HUD, and "one loop, one universe, one mind" arc are the structural and aesthetic inspiration for this pipeline. This repository is an independent, unaffiliated implementation of those ideas as reusable agent instructions.
+## Design Philosophy: Style, Not a Fixed Plot
+
+The visual craft, aphoristic pacing, epistemic citation rail, and single-clock AV synchronization stay consistent across essays—while the narrative structure, chapter labels, visual models, and musical palette adapt completely to the subject matter.
 
 ## The Skills
 
 | Skill | Role |
 | --- | --- |
-| `infinite-essay-director` | Showrunner. Initializes the workspace, runs the four production skills in order, and enforces the quality gates. |
-| `recursive-narrative-architect` | Maps a topic onto 6 structural variables and writes the 7-act script with epistemic footnotes. |
-| `telemetry-scene-composer` | Builds a deterministic Python/WebGL renderer with a 4-corner HUD, real solvers, and per-frame telemetry. |
-| `procedural-sonifier` | Synthesizes the score and data sonification in pure code from the timeline and telemetry logs. |
-| `code-film-assembler` | Locks VO timing, renders frames in parallel, mixes to broadcast loudness, muxes the MP4, and runs QA. |
+| `infinite-essay-director` | Showrunner. Initializes the workspace, runs the four production skills in order, and enforces quality gates (includes `scripts/validate_workspace.py`). |
+| `essay-narrative-architect` | Chooses a topic-native narrative archetype, writes a 3–7 act script with aphoristic narration, selects the sonic palette, and tags empirical claims honestly. |
+| `telemetry-scene-composer` | Builds a deterministic Python/Cairo renderer (`render_frames.py`) with time-invariant choreography, 4-corner domain HUD, and per-frame telemetry. |
+| `procedural-sonifier` | Synthesizes a topic-adapted ambient/rhythmic score and data sonification (`synthesize_audio.py`) from the timeline and telemetry logs. |
+| `code-film-assembler` | Locks VO timing (or runs in score-only mode when no TTS is used), renders frames in parallel, masters to `-16 LUFS`, muxes the MP4, and runs QA. |
 
 ## Pipeline
 
-```
+```text
 topic
-  └─ recursive-narrative-architect   → 01_blueprint.json, 02_script.json
-       └─ telemetry-scene-composer   → 03_timeline.json, render_frames.py, 04_telemetry.jsonl, preview/
-            └─ procedural-sonifier   → synthesize_audio.py, audio/score.wav
-                 └─ code-film-assembler → audio/vo.wav, frames/, final_essay.mp4, qa_report.md
+  └─ essay-narrative-architect   → 01_blueprint.json, 02_script.json
+       └─ telemetry-scene-composer  → 03_timeline.json, render_frames.py, 04_telemetry.jsonl, preview/
+            └─ procedural-sonifier     → synthesize_audio.py, audio/score.wav
+                 └─ code-film-assembler   → audio/vo.wav (optional), frames/, final_essay.mp4, qa_report.md
 ```
 
-Every visual frame, HUD readout, narration beat, and sound is driven by one master clock: `03_timeline.json`.
+Every visual frame, HUD readout, narration beat, and sound trigger shares one master clock: `03_timeline.json`.
 
 ## Prerequisites
 
 - **Python 3.11+**
 - **FFmpeg** (with `ffprobe`) on `PATH` — used for mixing, muxing, and QA loudness checks
 - **Cairo** system libraries for `pycairo` (e.g. `libcairo2-dev pkg-config` on Debian/Ubuntu, `cairo` via Homebrew on macOS)
-- A **TTS engine** for narration (optional). The assembler can use Kokoro, Piper, ElevenLabs, OpenAI TTS, or your own pre-recorded stems.
-- **Fonts** (optional): JetBrains Mono, IBM Plex Mono, Space Grotesk, Inter, Cormorant Garamond. The skills fall back to DejaVu fonts automatically.
+- A **TTS engine** for narration (optional). Supports Kokoro, Piper, ElevenLabs, OpenAI TTS, user-supplied stems, or score-only silent visual essays.
+- **Fonts** (optional): JetBrains Mono, IBM Plex Mono, Space Grotesk, Inter, Cormorant Garamond. Falls back cleanly to DejaVu fonts.
 
 ### Install system dependencies
 
@@ -55,61 +57,30 @@ pip install -r requirements.txt
 
 ## Installation
 
-Agent Skills live in a per-user skills directory. Copy or symlink the skill folders into the directory used by your agent.
-
-### OpenCode / generic agents (`~/.agents/skills/`)
+Copy or symlink `.agents/skills/*` into your agent's skills directory:
 
 ```bash
+# Generic / OpenCode (~/.agents/skills/)
 mkdir -p ~/.agents/skills
-cp -R .agents/skills/* ~/.agents/skills/
-```
-
-### Claude Code (`~/.claude/skills/`)
-
-```bash
-mkdir -p ~/.claude/skills
-cp -R .agents/skills/* ~/.claude/skills/
-```
-
-To keep a single source of truth, symlink instead of copying:
-
-```bash
 ln -s "$PWD/.agents/skills/"* ~/.agents/skills/
-```
 
-Each skill is a folder containing a `SKILL.md` with YAML front matter (`name`, `description`). Agents discover them automatically once they are in the skills directory.
+# Claude Code (~/.claude/skills/)
+mkdir -p ~/.claude/skills
+ln -s "$PWD/.agents/skills/"* ~/.claude/skills/
+```
 
 ## Usage
 
-Ask your agent for the outcome, not the internals:
+Ask your agent for any subject:
 
-> Create a 5-minute procedural audiovisual essay about the Collatz conjecture in the style of *The Point at Infinity*.
+> Create a 4-minute Telemetry-Noir procedural audiovisual essay explaining why phantom traffic jams form on highways.
 
-The `infinite-essay-director` skill will select the pipeline, create `workspace/<topic-slug>/`, and advance through each gate. For quicker iteration, request draft mode (1280×720 @ 30 fps); for delivery, final mode (1920×1080 @ 60 fps, or 4K on request).
+> Create a 5-minute procedural documentary essay on how coral reefs bleach under thermal stress, in draft mode first.
 
-Generated artifacts are written under `workspace/` and are intentionally git-ignored.
+> Create a 3-minute silent visual essay on how CRISPR-Cas9 locates and edits target DNA sequences.
 
-## Repository Layout
+For rapid iteration, request **draft mode** (`1280×720 @ 30 fps`); for delivery, **final mode** (`1920×1080 @ 60 fps`, or 4K on request).
 
-```
-.
-├── .agents/skills/
-│   ├── infinite-essay-director/SKILL.md
-│   ├── recursive-narrative-architect/SKILL.md
-│   ├── telemetry-scene-composer/SKILL.md
-│   ├── procedural-sonifier/SKILL.md
-│   └── code-film-assembler/SKILL.md
-├── .gitignore
-├── requirements.txt
-└── README.md
-```
+## Visual & Audio Inspiration
 
-## Notes on Output
-
-- Renders are deterministic: the same timeline, code, and seed produce the same frames.
-- Telemetry (`04_telemetry.jsonl`) is the contract between visuals and audio.
-- QA targets: A/V drift `< 0.05 s`, integrated loudness `-16 LUFS ± 1.0`, true peak `≤ -1.0 dBTP`.
-
-## Credit
-
-Structural and aesthetic inspiration: **[by Ryan Allen](https://youtu.be/M_cSeqG8PEk)**. Please watch the original film. These skills are an homage and a toolkit, not a substitute for it.
+The Telemetry-Noir presentation style (minimal dark canvas, warm focal highlights, 4-corner live HUD, and code-computed audiovisual coupling) takes aesthetic inspiration from **[Ryan Allen's film](https://youtu.be/M_cSeqG8PEk)**, generalized here into a topic-agnostic production pipeline.

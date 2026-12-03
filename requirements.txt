@@ -5,7 +5,7 @@ soundfile>=0.12
 Pillow>=10.0
 pycairo>=1.25
 
-# Optional: GPU-accelerated WebGL/OpenGL rendering backend
+# Optional: GPU-accelerated OpenGL rendering backend (single-worker GPU only)
 # moderngl>=5.8
 
 # Optional: local text-to-speech engines for narration
