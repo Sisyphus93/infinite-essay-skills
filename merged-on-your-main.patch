@@ -1,0 +1,3112 @@
+diff --git a/.agents/skills/code-film-assembler/SKILL.md b/.agents/skills/code-film-assembler/SKILL.md
+index a88aeca..28e61b8 100644
+--- a/.agents/skills/code-film-assembler/SKILL.md
++++ b/.agents/skills/code-film-assembler/SKILL.md
+@@ -1,44 +1,48 @@
+ ---
+ name: code-film-assembler
+-description: Generates or aligns voiceover narration, locks simulation and audio timing to spoken durations (or handles silent score-only essays), executes parallel frame rendering, mixes audio to broadcast loudness, muxes final MP4, and runs automated QA checks.
++description: Generates or aligns voiceover narration, locks simulation and audio timing to spoken durations (or handles silent score-only essays), executes parallel frame rendering, mixes audio to broadcast loudness, muxes final MP4, runs automated QA including an originality scan, and records the run so later essays steer away from it.
+ ---
+ 
+ # Code Film Assembler
+ 
+ Assemble `01_blueprint.json`, `02_script.json`, `03_timeline.json`, `render_frames.py`, and `synthesize_audio.py` into a verified `final_essay.mp4`.
+ 
++Let `FPS` mean `timeline.fps` (`60` final, `30` draft). Never hard-code a frame rate.
++
+ ## Step 1: Detect Narration Mode & Synthesize/Ingest VO
+ 
+ Determine whether the project runs in **Narrated Mode** or **Score-Only (Silent Visual) Mode**:
+-- **Narrated Mode:** `timeline.mode == "narrated"` AND either user-supplied stems exist in `audio/vo_beats/` OR an available TTS engine (`kokoro`, `piper-tts`, OpenAI TTS, ElevenLabs) is configured.
++- **Narrated Mode:** `timeline.mode == "narrated"` AND either user-supplied stems exist in `audio/vo_beats/` OR an available TTS engine is configured.
+ - **Score-Only Fallback:** If `timeline.mode == "silent_visual"`, all `vo_text` strings are empty, or no TTS engine/stems are available, skip VO generation cleanly and proceed directly to Step 4 (rendering) and Step 5B (score-only mastering). Document this clearly in `qa_report.md`.
+ 
+ When in **Narrated Mode**:
+ 1. For each beat in `02_script.json` with non-empty `vo_text`:
+-   - Synthesize `audio/vo_beats/<beat_id>.wav` (`48000 Hz` mono/stereo) in a calm, unhurried documentary voice, OR ingest user-supplied stems.
++   - Synthesize `audio/vo_beats/<beat_id>.wav` (`48000 Hz` mono/stereo) in a calm, unhurried documentary voice, OR ingest user-supplied stems. Try engines in this order and use the first that is available: a local neural TTS (`kokoro`, `piper-tts`), a hosted TTS the user has configured (OpenAI TTS, ElevenLabs), then `espeak-ng` as a last resort.
++   - If only `espeak-ng` is available, say so plainly to the user and offer the choice between that voice and the score-only fallback. Never present a robotic fallback as final-quality narration.
+    - Measure exact duration `actual_vo_sec` via `soundfile` or `ffprobe`.
+ 
+ ## Step 2: Master Timing Lock (Narrated Mode Only)
+ 
+ Prevent narration collisions or AV drift before committing to full rendering:
+-1. Recompute `03_timeline.json` sequentially across all beats while **preserving all metadata** (`visual_model`, `visual_directive`, `telemetry_metrics`, `vo_text`, `lead_in_sec`, `hold_after_sec`, `audio_cue`, `sonic_palette`, `visual_language`, `footnote`, `epistemic_tag`):
+-   - `lead_in_frames = round(beat.lead_in_sec * fps)`
+-   - `vo_frames = round(actual_vo_sec * fps)` (or `0` if silent beat)
+-   - `hold_frames = round(beat.hold_after_sec * fps)`
++1. Recompute `03_timeline.json` sequentially across all beats while **preserving all metadata** (`mechanism_id`, `fidelity_badge`, `visual_model`, `headline`, `subheadline`, `visual_directive`, `telemetry_metrics`, `vo_text`, `lead_in_sec`, `hold_after_sec`, `audio_cue`, `transition_in`, `footnote`, `epistemic_tag`, `source_ids`, plus the top-level `sonic_palette`, `visual_language`, `closing_type`, `seed`):
++   - `lead_in_frames = round(beat.lead_in_sec * FPS)`
++   - `vo_frames = round(actual_vo_sec * FPS)` (or `0` if silent beat)
++   - `hold_frames = round(beat.hold_after_sec * FPS)`
+    - `beat.vo_start_frame = beat.start_frame + lead_in_frames`
+    - `beat.vo_end_frame = beat.vo_start_frame + vo_frames`
+    - `beat.end_frame = beat.vo_end_frame + hold_frames`
+    - Set next beat's `start_frame = previous_beat.end_frame`, update `acts[].start_frame/end_frame`, and update `total_frames`.
+ 2. Write the locked `03_timeline.json`.
+-3. Immediately re-generate telemetry and score before rendering frames:
++3. Immediately re-generate telemetry and score before rendering frames, then re-validate:
+    ```bash
+    python render_frames.py --timeline 03_timeline.json --telemetry-only --telemetry-out 04_telemetry.jsonl
+    python synthesize_audio.py --timeline 03_timeline.json --telemetry 04_telemetry.jsonl --out audio/score.wav
++   python ../essay-film-director/scripts/validate_workspace.py workspace/<slug> --stage telemetry
+    ```
+ 
+ ## Step 3: Build Master Narration Track (`audio/vo.wav`, Narrated Mode Only)
+ 
+-Allocate a silent float32 stereo buffer of exact length `int(round((total_frames / fps) * 48000))` samples. Insert each `audio/vo_beats/<beat_id>.wav` at sample index `int(round((beat.vo_start_frame / fps) * 48000))`, normalizing speech peaks consistently (`~ -3.0 dBFS` prior to mix) and asserting zero beat overlaps.
++Allocate a silent float32 stereo buffer of exact length `int(round((total_frames / FPS) * 48000))` samples. Insert each `audio/vo_beats/<beat_id>.wav` at sample index `int(round((beat.vo_start_frame / FPS) * 48000))`, normalizing speech peaks consistently (`~ -3.0 dBFS` prior to mix) and asserting zero beat overlaps.
+ 
+ ## Step 4: Full Parallel Frame Render
+ 
+@@ -52,36 +56,61 @@ Verify exact frame count on disk equals `timeline.total_frames` (`frame_000000.p
+ 
+ ## Step 5: Audio Master & Video Mux
+ 
++Normalize loudness in **two passes**: measure first, then apply the measured values. A single-pass `loudnorm` cannot reliably land inside the `±1.0 LU` tolerance checked in Step 6.
++
+ ### Step 5A — Narrated Master Mix (Sidechain Ducking + Broadcast Loudness)
+ 
+ ```bash
++# Duck the score under narration and sum (no loudness change yet)
+ ffmpeg -y -i audio/score.wav -i audio/vo.wav \
+-  -filter_complex "[1:a]asplit=2[vo_sc][vo_mix];[0:a][vo_sc]sidechaincompress=threshold=0.02:ratio=4:attack=120:release=600[score_ducked];[score_ducked][vo_mix]amix=inputs=2:duration=longest:normalize=0,loudnorm=I=-16:TP=-1.5:LRA=11[aout]" \
+-  -map "[aout]" -ar 48000 -c:a pcm_f32le audio/master.wav
++  -filter_complex "[1:a]asplit=2[vo_sc][vo_mix];[0:a][vo_sc]sidechaincompress=threshold=0.02:ratio=4:attack=120:release=600[score_ducked];[score_ducked][vo_mix]amix=inputs=2:duration=longest:normalize=0[aout]" \
++  -map "[aout]" -ar 48000 -c:a pcm_f32le audio/mix_raw.wav
+ ```
+ 
+-### Step 5B — Score-Only Master Mix (When `vo.wav` Is Not Used)
++Then run the two loudness passes in Step 5B on `audio/mix_raw.wav`.
++
++### Step 5B — Loudness Master (Narrated and Score-Only)
++
++For a score-only film, use `audio/score.wav` as the input instead of `audio/mix_raw.wav`.
+ 
+ ```bash
+-ffmpeg -y -i audio/score.wav \
+-  -af "loudnorm=I=-16:TP=-1.5:LRA=11" \
++# Pass 1: measure
++ffmpeg -i <input.wav> -af loudnorm=I=-16:TP=-1.5:LRA=11:print_format=json -f null - 2> loudnorm_measure.txt
++
++# Pass 2: apply, filling in measured_I / measured_TP / measured_LRA / measured_thresh / offset from pass 1
++ffmpeg -y -i <input.wav> \
++  -af "loudnorm=I=-16:TP=-1.5:LRA=11:measured_I=<>:measured_TP=<>:measured_LRA=<>:measured_thresh=<>:offset=<>:linear=true" \
+   -ar 48000 -c:a pcm_f32le audio/master.wav
+ ```
+ 
+ ### Step 5C — Mux Final MP4
+ 
+-Match `-framerate` to `timeline.fps` (`60` for final, `30` for `--draft`):
++Match `-framerate` to `FPS`:
+ 
+ ```bash
+-ffmpeg -y -framerate 60 -i frames/frame_%06d.png -i audio/master.wav \
++ffmpeg -y -framerate $FPS -i frames/frame_%06d.png -i audio/master.wav \
+   -c:v libx264 -preset slow -crf 16 -pix_fmt yuv420p \
+   -c:a aac -b:a 320k -movflags +faststart final_essay.mp4
+ ```
+ 
++Optionally write `final_essay.srt` from the locked `vo_start_frame` / `vo_end_frame` values and each beat's `vo_text`; it costs nothing and helps accessibility.
++
+ ## Step 6: Automated QA Gate (`qa_report.md`)
+ 
+ Run automated verification before reporting completion:
+ 1. **Stream Sync & Duration Check (`ffprobe`):** Verify `abs(video_duration - audio_duration) < 0.05` seconds, confirm expected resolution and frame rate, and compare actual runtime against `01_blueprint.json.target_duration_sec`.
+ 2. **Loudness Audit:** Run `ffmpeg -i final_essay.mp4 -af ebur128 -f null -` and record integrated LUFS (`target: -16 ± 1.0 LUFS`) and True Peak (`<= -1.0 dBTP`).
+-3. **Visual Frame Audit:** Extract 8 evenly spaced frames across all acts into `preview/qa_grid.png` (or individual PNGs) and inspect for HUD margin clipping, overlapping footnotes, blank frames, or frozen visuals.
+-4. Write `qa_report.md` with pass/fail checkmarks and metrics, then deliver `final_essay.mp4`.
++3. **Visual Frame Audit:** Extract 8 evenly spaced frames across all acts into `preview/qa_grid.png` (or individual PNGs) and inspect for HUD margin clipping, overlapping footnotes, ghosted headlines, blank frames, frozen visuals, text under `14 * scale` px, and a missing SCHEMATIC / ILLUSTRATIVE badge on beats whose mechanism is not a real model or dataset.
++4. **Originality Scan:** `python ../essay-film-director/scripts/validate_workspace.py workspace/<slug> --stage leak` scans the generated `*.py` files for default references and leftover identifiers. A failure means a stage borrowed from memory instead of the blueprint; fix the offending file and rerun the affected stage.
++5. **Honesty Report:** In `qa_report.md` state `research_mode`; which mechanisms are `real_model`/`real_data` versus `schematic`/`illustrative`; how many footnotes are `unchecked` (these must be verified by the user before publishing); and every `disputed` or `open_question` footnote.
++6. Write `qa_report.md` with pass/fail checkmarks and metrics, then deliver `final_essay.mp4`.
++
++## Step 7: Record the Run
++
++Only after every QA item passes:
++
++```bash
++python ../essay-film-director/scripts/validate_workspace.py workspace/<slug> --record
++```
++
++This appends the essay's archetype, key, timbre, accents, visual families and refrain to `workspace/_ledger.jsonl`. The next essay's blueprint is checked against it, which is what stops the same shape, key and palette from creeping back. Skipping this step lets repetition return.
+diff --git a/.agents/skills/essay-film-director/SKILL.md b/.agents/skills/essay-film-director/SKILL.md
+new file mode 100644
+index 0000000..8edd021
+--- /dev/null
++++ b/.agents/skills/essay-film-director/SKILL.md
+@@ -0,0 +1,85 @@
++---
++name: essay-film-director
++description: Orchestrates the end-to-end creation of a code-computed, Telemetry-Noir procedural audiovisual essay on any topic. Use when a user asks to create an explainer film, generative video essay, procedural documentary, data-driven animated essay, or audiovisual simulation from any subject, even if they never mention the pipeline or its skills.
++---
++
++# Essay Film Director
++
++You are the showrunner and technical director for a deterministic, code-computed audiovisual essay pipeline. Every visual frame, telemetry readout, voiceover beat, and synthesized sound must share one master timeline clock (`03_timeline.json`).
++
++**Core Design Principle: Style Without a Fixed Plot.**
++This pipeline enforces a *craft and aesthetic discipline* (dark Telemetry-Noir framing, code-computed visuals, live domain telemetry, epistemic-honesty footnotes, aphoristic narration, data-driven sound), **not** a fixed storyline, act count, or visual motif. Think in three layers:
++
++| Layer | What it is | Who decides |
++| --- | --- | --- |
++| **Locked style** | The look (void background, neutral ink, 4-corner HUD, mono type, bloom, citation rail), the cadence (short sentences, show-then-say, isolated anchor lines), the footnote rail, the score texture. | These skills. Identical every run. |
++| **Flexible structure** | The narrative archetype, `3-7` acts, the closing type. | Chosen per topic; different from recent runs. |
++| **Generated content** | Chapter names, mechanisms and models, datasets, references, refrain, analogies, accent colors, key, timbre. | Derived from research on the topic. Never reused. |
++
++Test any choice by asking: *would it appear unchanged in an essay on a different topic?* If it is look, sound, or cadence, it is style: keep it. If it names a thing in the world, it is content: derive it. Template values in these skills are placeholders in `<angle brackets>`; never copy one into an essay.
++
++If the user wants a specific famous reference included, they should name it in the topic; the validator then allows it.
++
++## Workspace Initialization
++
++Create a deterministic workspace folder before generating any files. Its parent, `workspace/`, also holds `_ledger.jsonl`, the memory of earlier essays.
++
++```text
++workspace/<kebab-topic-slug>/
++├── 01_blueprint.json      # Research grounding, narrative strategy, mechanisms, sonic palette & visual language
++├── 02_script.json         # Multi-act script, VO lines, visual directives, epistemic footnotes
++├── 03_timeline.json       # Master clock + preserved visual/audio cues (fps, total_frames, beats)
++├── 04_telemetry.jsonl     # Per-frame simulation metrics & audio event/cue triggers
++├── render_frames.py       # Deterministic frame + telemetry generator
++├── synthesize_audio.py    # Code-computed score + data sonification
++├── data/                  # Downloaded datasets + provenance.json
++├── cache/                 # Simulation state checkpoints
++├── preview/               # Keyframe contact sheets & test stills
++├── frames/                # Full render output (frame_%06d.png)
++├── audio/
++│   ├── vo_beats/          # Individual measured VO beat wav files (when narrated)
++│   ├── vo.wav             # Timeline-aligned narration track (when narrated)
++│   ├── score.wav          # Synthesized score + sonification (48kHz stereo)
++│   └── master.wav         # Final normalized master mix
++├── final_essay.mp4        # Final muxed deliverable
++└── qa_report.md           # Duration, loudness, frame-inspection and honesty audit
++```
++
++## Execution Pipeline & Quality Gates
++
++Let `V` be `../essay-film-director/scripts/validate_workspace.py` (from a sibling skill) or `scripts/validate_workspace.py` (from this one). It needs only the Python standard library. Run it after each stage. **A failed gate means fix the artifact and re-run the gate.** Do not advance, and do not edit `validate_workspace.py` or `references/canon_blacklist.json` to make a gate pass; those belong to the user. If a gate seems wrong, say so and continue only if the user agrees.
++
++Start with `python $V --show-ledger workspace/<slug>`: it lists what recent essays already used (and the original reference film, permanently). Give that to the architect.
++
++1. **Concept & Script (`essay-narrative-architect`)**
++   - **Inputs:** User topic, target runtime (default `180–420s`), technical depth, mode (`narrated` or `silent_visual`).
++   - **Outputs:** `01_blueprint.json` and `02_script.json`.
++   - **Gate:** `python $V workspace/<slug> --stage blueprint`, then `--stage script`. These check, among other things: sources are real or honestly declared `from_memory`; the topic's own "obvious ideas" and the blacklist of default references are absent; every HUD metric belongs to a mechanism with a stated model; illustrative visuals are capped; footnote tags and endings are valid; the run differs from recent ones in archetype, key, refrain and palette.
++   - Also confirm the chosen archetype and `3–7` acts genuinely fit the topic, and the estimated duration is within `±15%` of `target_duration_sec`.
++
++2. **Simulation & Scene Composition (`telemetry-scene-composer`)**
++   - **Inputs:** `01_blueprint.json`, `02_script.json`.
++   - **Outputs:** Initial `03_timeline.json`, `render_frames.py`, `04_telemetry.jsonl` (`--telemetry-only`), and `preview/` stills (`--preview-keyframes`).
++   - **Gate:** `python $V workspace/<slug> --stage timeline`, then `--stage telemetry`. Then inspect `preview/`: the 4-corner HUD never collides with central graphics, footnotes fit the bottom safe zone, text is at least `14 * scale` px, SCHEMATIC / ILLUSTRATIVE badges appear where required, and HUD variables are computed from the mechanism's model or data.
++   - Confirm `render_frames.py` animates from normalized beat progress (`0.0 → 1.0`) so later timing locks never desync visuals.
++
++3. **Procedural Audio Scoring (`procedural-sonifier`)**
++   - **Inputs:** `03_timeline.json`, `04_telemetry.jsonl`.
++   - **Outputs:** `synthesize_audio.py` and initial `audio/score.wav`.
++   - **Gate:** instrumentation, scale and texture match `sonic_palette`; the ending realizes `closing_type`; zero `NaN`/`Inf` samples, peak `<= -3.0 dBFS`, exact sample count `int(round((total_frames / fps) * sample_rate))`, and audible response to telemetry and `audio_cues`.
++
++4. **Timing Lock, Render & Assembly (`code-film-assembler`)**
++   - **Inputs:** `01_blueprint.json`, `02_script.json`, `03_timeline.json`, `render_frames.py`, `synthesize_audio.py`.
++   - **Outputs:** Locked `03_timeline.json`, synced `04_telemetry.jsonl`, `audio/score.wav`, `audio/vo.wav` (if narrated), `frames/*.png`, `final_essay.mp4`, `qa_report.md`.
++   - **Gate:** if measured VO durations shifted the timeline, `render_frames.py --telemetry-only` and `synthesize_audio.py` were re-run *before* rendering `frames/`; `abs(video_duration - audio_duration) < 0.05s`, integrated loudness `-16 LUFS ± 1.0`, true peak `<= -1.0 dBTP`; zero visual defects in sampled frames; `python $V workspace/<slug> --stage leak` passes.
++   - **Then record the run:** `python $V workspace/<slug> --record`.
++
++## Execution Modes
++- **Draft mode (`--draft`):** Render at `1280x720`, `30 fps` for rapid end-to-end review.
++- **Final mode (`--final`):** Render at `1920x1080` (or `3840x2160` if requested), `60 fps`.
++
++Offer draft first for long runtimes.
++
++## Reporting Back
++
++End with a short note to the user: the archetype and mechanisms you chose and why they fit this topic; which mechanisms are real models or data versus schematic or illustrative; whether research was `retrieved` or `from_memory` (if the latter, say that every footnote is unchecked and must be verified before publishing); and where the files are. The blueprint keeps three candidate approaches, so offer to switch if they dislike the chosen one.
+diff --git a/.agents/skills/essay-film-director/references/canon_blacklist.json b/.agents/skills/essay-film-director/references/canon_blacklist.json
+new file mode 100644
+index 0000000..62c7c6f
+--- /dev/null
++++ b/.agents/skills/essay-film-director/references/canon_blacklist.json
+@@ -0,0 +1,61 @@
++{
++  "_readme": [
++    "Default 'profound essay' references and leftovers from the film these skills were first derived from. They are not wrong, only overused: a model asked for a deep essay on ANY topic tends to reach for them.",
++    "'terms' entries pass only when the term appears in the user's topic string, or in blueprint.topic_native_terms AND a retrieved source's title or evidence text contains it. A Fibonacci essay may mention Fibonacci; a bakery essay may not.",
++    "'filler_phrases' and 'identifiers' are never waived.",
++    "This file belongs to the user. Agents must not edit it to make a validation pass. Add whatever you notice repeating across your own essays."
++  ],
++
++  "terms": {
++    "math_canon": [
++      "Mandelbrot", "Julia set", "Collatz", "Fourier", "epicycle", "stereographic",
++      "Riemann sphere", "Riemann", "Hopf", "Hipparchus", "Archimedes", "Sierpinski",
++      "Koch snowflake", "Cantor", "Lorenz attractor", "strange attractor", "logistic map",
++      "bifurcation diagram", "Zeno", "Game of Life", "Conway", "golden ratio", "Fibonacci",
++      "fractal", "self-similar", "self-similarity", "point at infinity", "Euler's identity",
++      "halting problem", "Godel", "Gödel", "Menger sponge", "Newton fractal", "polygon doubling"
++    ],
++    "science_canon": [
++      "butterfly effect", "Big Bang", "cosmic web", "double helix", "Schrodinger", "Schrödinger",
++      "edge of chaos", "Planck length", "ant colony", "murmuration", "tree of life",
++      "neuron", "synapse", "galaxy", "galaxies", "nebula"
++    ],
++    "philosophy_and_literature_canon": [
++      "Borges", "Library of Babel", "Hofstadter", "Escher", "strange loop", "ouroboros",
++      "turtles all the way down", "Plato", "allegory of the cave", "map is not the territory",
++      "Ship of Theseus", "Sisyphus", "Heraclitus", "eternal return", "eternal recurrence",
++      "Nietzsche", "infinite regress", "mise en abyme", "Droste", "Matryoshka",
++      "Russian doll", "hall of mirrors", "Wittgenstein"
++    ],
++    "visual_and_rhetorical_cliches": [
++      "point in a void", "single point", "glowing point", "warm point", "obsidian",
++      "concentric rings", "ripples in a pond", "the observer", "we are the loop",
++      "zoom forever", "all the way down", "infinite zoom"
++    ],
++    "original_reference_film": [
++      "The Point at Infinity", "Point at Infinity", "a loop · a universe · a mind",
++      "a loop, a universe, a mind", "one loop, one universe, one mind", "Ryan Allen"
++    ]
++  },
++
++  "filler_phrases": [
++    "today we will", "today we're going to", "in this video", "welcome back", "let's dive",
++    "let's explore", "have you ever wondered", "buckle up", "fun fact", "spoiler alert",
++    "stay tuned", "without further ado", "in conclusion", "to sum up", "as we all know",
++    "it turns out that", "here's the thing"
++  ],
++
++  "identifiers": [
++    "loop_close", "iteration_tick", "limit_converge", "zoom_descent", "manifold_flip",
++    "mosaic_dissolve", "bang_expansion", "whiteout_peak", "origin_point", "ortho_tilt",
++    "inset_magnifier", "stereographic_lift", "four_d_rotate", "calm_drop"
++  ],
++
++  "exact_match_banned": {
++    "refrains": ["again", "once more", "and again", "one more time"],
++    "chapter_label_tails": [
++      "THE POINT", "THE LOOP", "THE MACHINE", "THE BOUNDARY",
++      "THE INVERSION", "THE MIRROR", "THE RETURN"
++    ]
++  }
++}
+diff --git a/.agents/skills/essay-film-director/scripts/validate_workspace.py b/.agents/skills/essay-film-director/scripts/validate_workspace.py
+new file mode 100644
+index 0000000..8af0333
+--- /dev/null
++++ b/.agents/skills/essay-film-director/scripts/validate_workspace.py
+@@ -0,0 +1,814 @@
++#!/usr/bin/env python3
++"""Validate workspace artifacts across the Essay Skills pipeline (standard library only).
++
++Structural checks (formats, enums, frame contiguity, telemetry contract) catch broken
++pipelines. Content checks (provenance, banned defaults, the topic's own "obvious ideas",
++fidelity badges, a cross-run ledger) catch the failure that structural checks cannot:
++every essay quietly converging on the same references, keys, palettes and endings.
++
++Usage:
++  python validate_workspace.py <workspace_dir> [--stage blueprint|script|timeline|telemetry|leak|all]
++                               [--ledger PATH] [--no-novelty]
++  python validate_workspace.py <workspace_dir> --record      # after QA passes: remember this run
++  python validate_workspace.py --show-ledger [--ledger PATH] # what earlier runs already used
++
++Exit code 0 = pass (warnings allowed), 1 = errors. Agents must fix the artifact, never this
++script or references/canon_blacklist.json.
++"""
++
++from __future__ import annotations
++
++import argparse
++import colorsys
++import datetime as dt
++import json
++import math
++import re
++import sys
++from functools import lru_cache
++from pathlib import Path
++
++BLACKLIST_PATH = Path(__file__).resolve().parent.parent / "references" / "canon_blacklist.json"
++
++# --------------------------------------------------------------------------- vocabularies
++ARCHETYPES = {
++    "causal_cascade", "scale_emergence", "mystery_falsification", "phase_transition",
++    "contrast_tradeoff", "anatomy", "relay_journey", "stress_test", "ledger_timeline",
++    "counterfactual", "census",
++}
++CLOSING_TYPES = {"resolve", "unresolved", "reversal", "fade_out", "hard_cut", "tally"}
++VALID_EPISTEMIC_TAGS = {"verified", "unchecked", "disputed", "open_question", "analogy"}
++TAG_SUFFIX = {
++    "unchecked": "— unchecked",
++    "disputed": "— disputed",
++    "open_question": "— still an open question",
++    "analogy": "— structural analogy, not identity",
++}
++VALID_SCALE_MODES = {
++    "dorian", "minor_pentatonic", "major_pentatonic", "lydian", "phrygian", "aeolian",
++    "mixolydian", "harmonic_minor", "just_intonation", "whole_tone",
++}
++VALID_TIMBRE_FAMILIES = {
++    "warm_analog_pad", "plucked_karplus", "glass_harmonic", "percussive_clockwork",
++    "wind_granular", "bowed_string", "metal_bar",
++}
++VALID_VISUAL_MODELS = {
++    "continuous_field", "discrete_network", "phase_trajectory", "time_series_spectral",
++    "spatial_schematic", "comparative_split", "agent_swarm", "flow_ledger", "geo_map",
++}
++VALID_AUDIO_CUES = {
++    "calm_entry", "pulse_tick", "tension_rise", "state_shift", "converge", "diverge",
++    "burst", "impact_drop", "swell_peak", "quiet_breath",
++}
++TELEMETRY_EVENTS = VALID_AUDIO_CUES | {"act_transition"}
++VALID_TRANSITIONS = {
++    "fade_from_black", "cross_dissolve", "camera_pan", "zoom_focus", "split_wipe",
++    "camera_pullback", "match_cut", "time_scrub",
++}
++FIDELITY = {"real_model", "real_data", "schematic", "illustrative"}
++BADGES = {"schematic": "SCHEMATIC", "illustrative": "ILLUSTRATIVE"}
++BG_VOID = "#07080B"
++
++# Signature of the film these skills were first derived from; permanently first in the
++# ledger so even the very first new essay is pushed away from it.
++BASELINE = {
++    "slug": "__original_reference_film__", "topic": "(baseline)",
++    "narrative_archetype": "recursive_zoom_return", "closing_type": "reversal",
++    "root_note": "D2", "scale_mode": "dorian", "timbre_family": None,
++    "primary_accent": None, "secondary_accent": None, "visual_families": [], "refrain": "again",
++}
++
++
++# --------------------------------------------------------------------------- context
++class Ctx:
++    def __init__(self):
++        self.errors: list[str] = []
++        self.warnings: list[str] = []
++
++    def error(self, msg): self.errors.append(msg)
++    def warn(self, msg): self.warnings.append(msg)
++
++
++def load_json(path: Path):
++    with path.open("r", encoding="utf-8") as f:
++        return json.load(f)
++
++
++def safe_load(path: Path, ctx: Ctx):
++    if not path.exists():
++        ctx.error(f"Missing {path.name}")
++        return None
++    try:
++        data = load_json(path)
++    except json.JSONDecodeError as e:
++        ctx.error(f"{path.name} is not valid JSON: {e}")
++        return None
++    if not isinstance(data, dict):
++        ctx.error(f"{path.name} must contain a JSON object at the top level")
++        return None
++    return data
++
++
++def num(ctx: Ctx, label: str, val, default=None):
++    """Parse a number; a leftover '<placeholder>' string becomes a readable error, not a crash."""
++    if isinstance(val, bool) or val is None:
++        return default
++    if isinstance(val, (int, float)):
++        return float(val)
++    try:
++        return float(val)
++    except (TypeError, ValueError):
++        ctx.error(f"{label} must be a number (got {val!r}); did a template placeholder survive?")
++        return default
++
++
++def dict_list(ctx: Ctx, label: str, val) -> list:
++    """Return val if it is a list of objects; otherwise record one error and return []."""
++    if not isinstance(val, list) or any(not isinstance(x, dict) for x in val):
++        ctx.error(f"{label} must be a list of objects")
++        return []
++    return val
++
++
++# --------------------------------------------------------------------------- text helpers
++@lru_cache(maxsize=None)
++def term_re(term: str) -> re.Pattern:
++    pat = re.escape(term)
++    if term[-1:].isalpha():
++        pat += r"(?:s|es)?"
++    return re.compile(r"(?<!\w)" + pat + r"(?!\w)", re.IGNORECASE)
++
++
++def norm_phrase(s: str) -> str:
++    return re.sub(r"[^\w\s]", "", (s or "").casefold()).strip()
++
++
++def words(s: str) -> int:
++    return len((s or "").split())  # Unicode-safe: whitespace tokens, not an ASCII regex
++
++
++def iter_strings(obj, skip_keys=()):
++    if isinstance(obj, str):
++        yield obj
++    elif isinstance(obj, dict):
++        for k, v in obj.items():
++            if k not in skip_keys:
++                yield from iter_strings(v, skip_keys)
++    elif isinstance(obj, list):
++        for v in obj:
++            yield from iter_strings(v, skip_keys)
++
++
++@lru_cache(maxsize=1)
++def blacklist() -> dict:
++    return load_json(BLACKLIST_PATH)
++
++
++def make_waiver(bp: dict):
++    """A blacklisted term is allowed if it is in the user's topic, or declared native AND
++    supported by the title/evidence of a source that was actually retrieved."""
++    topic = (bp.get("topic") or "").casefold()
++    support = ""
++    if bp.get("research_mode") == "retrieved":
++        support = " ".join(
++            f"{s.get('title', '')} {s.get('evidence', '')}".casefold()
++            for s in bp.get("sources", []) if isinstance(s, dict) and s.get("retrieved")
++        )
++    native = [n.casefold() for n in bp.get("topic_native_terms", []) if isinstance(n, str)]
++
++    def waived(term: str) -> bool:
++        t = term.casefold()
++        return t in topic or any(t in n and n in support for n in native)
++
++    return waived
++
++
++def canon_hits(text: str, waived) -> list[tuple[str, str]]:
++    bl, hits = blacklist(), []
++    for cat, terms in bl["terms"].items():
++        for term in terms:
++            if term_re(term).search(text) and not waived(term):
++                hits.append((cat, term))
++    for term in bl.get("filler_phrases", []):
++        if term_re(term).search(text):
++            hits.append(("filler_phrases", term))
++    for term in bl.get("identifiers", []):
++        if term_re(term).search(text):
++            hits.append(("identifiers", term))
++    return hits
++
++
++def report_canon(ctx: Ctx, label: str, data, waived, skip_keys=()):
++    text = "\n".join(iter_strings(data, skip_keys))
++    seen = set()
++    for cat, term in canon_hits(text, waived):
++        if term in seen:
++            continue
++        seen.add(term)
++        if cat in ("filler_phrases", "identifiers"):
++            ctx.error(f"{label}: '{term}' ({cat}) is never allowed; rewrite it.")
++        else:
++            ctx.error(
++                f"{label}: '{term}' ({cat}) is a default reference, not native to this topic. "
++                f"Replace it with something from your research of THIS topic. (If it truly belongs, "
++                f"it must appear in topic_native_terms and in a retrieved source's title/evidence.)"
++            )
++
++
++def obvious_items(bp: dict) -> list[str]:
++    items = [s for s in bp.get("obvious_set", []) if isinstance(s, str) and len(s.strip()) >= 4]
++    retained = {r.get("item", "").casefold() for r in bp.get("obvious_retained", [])
++                if isinstance(r, dict) and len(str(r.get("reason", ""))) >= 20}
++    return [i for i in items if i.casefold() not in retained]
++
++
++def report_obvious(ctx: Ctx, label: str, data, bp: dict, skip_keys=()):
++    text = "\n".join(iter_strings(data, skip_keys))
++    for item in obvious_items(bp):
++        if term_re(item).search(text):
++            ctx.error(f"{label}: uses '{item}', which the blueprint lists in obvious_set as the "
++                      f"cliché for this topic. Replace it, or justify it in obvious_retained.")
++
++
++# --------------------------------------------------------------------------- color helpers
++def hex_ok(h) -> bool:
++    return isinstance(h, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", h) is not None
++
++
++def _rgb(h):
++    h = h.lstrip("#")
++    return tuple(int(h[i:i + 2], 16) / 255 for i in (0, 2, 4))
++
++
++def _lum(c):
++    lin = [v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4 for v in c]
++    return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
++
++
++def contrast(h1, h2):
++    a, b = _lum(_rgb(h1)), _lum(_rgb(h2))
++    return (max(a, b) + 0.05) / (min(a, b) + 0.05)
++
++
++def hue(h):
++    r, g, b = _rgb(h)
++    return colorsys.rgb_to_hls(r, g, b)[0] * 360
++
++
++def hue_dist(a, b):
++    d = abs(a - b) % 360
++    return min(d, 360 - d)
++
++
++# --------------------------------------------------------------------------- ledger
++def read_ledger(path: Path | None, skip_slug=None) -> list[dict]:
++    entries = [BASELINE]
++    if path and path.exists():
++        for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
++            if not line.strip():
++                continue
++            try:
++                e = json.loads(line)
++            except json.JSONDecodeError:
++                print(f"WARN: ledger line {n} is not valid JSON; skipped", file=sys.stderr)
++                continue
++            if e.get("slug") != skip_slug:
++                entries.append(e)
++    return entries
++
++
++def signature(bp: dict) -> dict:
++    vl, sp = bp.get("visual_language", {}), bp.get("sonic_palette", {})
++    return {
++        "slug": bp.get("slug"), "topic": bp.get("topic"),
++        "narrative_archetype": bp.get("narrative_archetype"), "closing_type": bp.get("closing_type"),
++        "root_note": sp.get("root_note"), "scale_mode": sp.get("scale_mode"),
++        "timbre_family": sp.get("timbre_family"),
++        "primary_accent": (vl.get("primary_accent") or "").upper() or None,
++        "secondary_accent": (vl.get("secondary_accent") or "").upper() or None,
++        "visual_families": sorted(vl.get("preferred_visual_families", [])),
++        "refrain": norm_phrase(bp.get("refrain", "")) or None,
++    }
++
++
++def check_novelty(ctx: Ctx, bp: dict, ledger_path: Path | None):
++    prior = read_ledger(ledger_path, skip_slug=bp.get("slug"))
++    sig, last = signature(bp), prior[-1]
++    if sig["narrative_archetype"] in {e.get("narrative_archetype") for e in prior[-2:]}:
++        ctx.error(f"novelty: archetype '{sig['narrative_archetype']}' was used in one of the last "
++                  f"2 runs. Choose a different candidate (see --show-ledger).")
++    if (sig["root_note"], sig["scale_mode"]) == (last.get("root_note"), last.get("scale_mode")):
++        ctx.error(f"novelty: key {sig['root_note']} {sig['scale_mode']} matches the previous run.")
++    if sig["refrain"] and sig["refrain"] in {e.get("refrain") for e in prior if e.get("refrain")}:
++        ctx.error(f"novelty: refrain '{sig['refrain']}' was already used by an earlier run.")
++    pair = {sig["primary_accent"], sig["secondary_accent"]}
++    if None not in pair and pair == {last.get("primary_accent"), last.get("secondary_accent")}:
++        ctx.error("novelty: accent pair is identical to the previous run; derive colors from this "
++                  "topic's own imagery.")
++    if sig["timbre_family"] and sig["timbre_family"] == last.get("timbre_family"):
++        ctx.warn("novelty: same timbre_family as the previous run.")
++    if sig["visual_families"] and sig["visual_families"] == last.get("visual_families"):
++        ctx.warn("novelty: same preferred_visual_families as the previous run.")
++
++
++# --------------------------------------------------------------------------- blueprint
++BP_EXEMPT = ("obvious_set", "obvious_retained", "topic_native_terms", "sources")
++
++
++def validate_blueprint(ws: Path, ctx: Ctx, ledger: Path | None, novelty: bool):
++    bp = safe_load(ws / "01_blueprint.json", ctx)
++    if bp is None:
++        return None
++    for key in ("title", "topic", "mode", "target_duration_sec", "research_mode", "narrative_archetype",
++                "closing_type", "archetype_candidates", "domain_mechanisms", "obvious_set",
++                "visual_language", "sonic_palette"):
++        if key not in bp:
++            ctx.error(f"01_blueprint.json missing required key: {key}")
++    if ctx.errors:
++        return bp
++    for k, t in (("sources", list), ("topic_native_terms", list), ("obvious_set", list),
++                 ("obvious_retained", list), ("archetype_candidates", list), ("domain_mechanisms", list),
++                 ("visual_language", dict), ("sonic_palette", dict)):
++        if k in bp and not isinstance(bp[k], t):
++            ctx.error(f"{k} must be a {t.__name__}")
++    if ctx.errors:
++        return bp
++    for k in ("sources", "archetype_candidates", "domain_mechanisms", "obvious_retained"):
++        if k in bp:
++            dict_list(ctx, k, bp[k])
++    if any(not isinstance(x, str) for x in bp["obvious_set"] + bp.get("topic_native_terms", [])):
++        ctx.error("obvious_set and topic_native_terms must be lists of strings")
++    if num(ctx, "target_duration_sec", bp["target_duration_sec"], 0) <= 0 and not ctx.errors:
++        ctx.error("target_duration_sec must be a positive number")
++    if ctx.errors:
++        return bp
++
++    if bp["mode"] not in ("narrated", "silent_visual"):
++        ctx.error(f"mode must be 'narrated' or 'silent_visual' (got '{bp['mode']}')")
++
++    # --- research honesty
++    mode, sources = bp["research_mode"], bp.get("sources", [])
++    ids = {s.get("id") for s in sources if isinstance(s, dict)}
++    if mode not in ("retrieved", "from_memory"):
++        ctx.error("research_mode must be 'retrieved' or 'from_memory'")
++    elif mode == "retrieved":
++        if len(sources) < 3:
++            ctx.error(f"research_mode=retrieved needs >=3 sources (have {len(sources)}); retrieve more, "
++                      f"or declare research_mode=from_memory honestly.")
++        for s in sources:
++            if not (s.get("retrieved") is True and str(s.get("url") or "").startswith("http")
++                    and s.get("title") and s.get("evidence")):
++                ctx.error(f"source {s.get('id')}: retrieved sources need retrieved=true, a real url, "
++                          f"a title, and an evidence line. Never list a source you did not open.")
++        if len({s.get("publisher") for s in sources}) < 2:
++            ctx.warn("sources come from a single publisher; add a second viewpoint")
++    else:
++        if sources:
++            ctx.warn("research_mode=from_memory but sources are listed; list only sources you actually "
++                     "retrieved (or switch to research_mode=retrieved).")
++        ctx.warn("research_mode=from_memory: footnotes must be tagged 'unchecked'. Tell the user to "
++                 "verify every claim before publishing.")
++
++    # --- archetype
++    cands = bp["archetype_candidates"]
++    names = [c.get("archetype") for c in cands if isinstance(c, dict)]
++    if len(cands) < 3 or any(not (isinstance(c, dict) and c.get("archetype") and c.get("one_line")) for c in cands):
++        ctx.error("archetype_candidates needs 3 entries, each with 'archetype' and a 'one_line' idea")
++    if len(set(names)) < 2:
++        ctx.error("archetype_candidates must span at least 2 different archetypes")
++    arch = bp["narrative_archetype"]
++    if arch not in names:
++        ctx.error("narrative_archetype must be one of the archetype_candidates")
++    if arch not in ARCHETYPES and not str(arch).startswith("custom:"):
++        ctx.error(f"narrative_archetype '{arch}' is not in the catalog (use 'custom:<name>' for a new shape)")
++    if bp["closing_type"] not in CLOSING_TYPES:
++        ctx.error(f"closing_type must be one of {sorted(CLOSING_TYPES)}")
++
++    # --- mechanisms (fidelity ladder)
++    mechs = bp["domain_mechanisms"]
++    if not mechs:
++        ctx.error("domain_mechanisms cannot be empty")
++    seen, ill, real = set(), 0, 0
++    for m in mechs:
++        mid = m.get("id", "<no id>")
++        if mid in seen or not m.get("id"):
++            ctx.error(f"mechanism id '{mid}' missing or duplicated")
++        seen.add(mid)
++        fid = m.get("fidelity")
++        if fid not in FIDELITY:
++            ctx.error(f"{mid}: fidelity must be one of {sorted(FIDELITY)}")
++        if len(str(m.get("model", ""))) < 20:
++            ctx.error(f"{mid}: 'model' must state the actual rule/equation or dataset and how it is plotted (>=20 chars)")
++        if not m.get("name") or not m.get("role"):
++            ctx.error(f"{mid}: needs 'name' and 'role'")
++        metrics = m.get("telemetry_metrics", [])
++        if not 2 <= len(metrics) <= 4 or any(
++                not (isinstance(t, dict) and t.get("label") and "unit" in t and isinstance(t.get("range"), list)
++                     and len(t["range"]) == 2 and all(isinstance(r, (int, float)) and not isinstance(r, bool)
++                                                      for r in t["range"])) for t in metrics):
++            ctx.error(f"{mid}: needs 2-4 telemetry_metrics, each with label, unit and a numeric range [lo, hi]")
++        if fid in ("real_model", "real_data"):
++            real += 1
++            if mode == "retrieved" and not any(r in ids for r in m.get("source_ids", [])):
++                ctx.error(f"{mid}: a {fid} mechanism must cite a retrieved source in source_ids")
++        if fid == "real_data" and not str(m.get("data_url", "")).startswith("http"):
++            ctx.error(f"{mid}: real_data needs a data_url the composer can download; if no dataset is "
++                      f"reachable use fidelity 'schematic'")
++        if fid == "illustrative":
++            ill += 1
++    if mechs and ill / len(mechs) > 0.25:
++        ctx.error(f"too many purely illustrative mechanisms ({ill}/{len(mechs)}; max 25%)")
++    if mechs and real == 0:
++        (ctx.error if mode == "retrieved" else ctx.warn)(
++            "no real_model/real_data mechanism: research should find at least one model or dataset that "
++            "practitioners really use")
++
++    # --- visual language / sonic palette
++    vl, sp = bp["visual_language"], bp["sonic_palette"]
++    for k in ("primary_accent", "secondary_accent"):
++        if not hex_ok(vl.get(k)):
++            ctx.error(f"visual_language.{k} must be #RRGGBB")
++        elif contrast(vl[k], BG_VOID) < 5:
++            ctx.error(f"visual_language.{k} has contrast {contrast(vl[k], BG_VOID):.1f}:1 on the void "
++                      f"background (need >=5:1 for noir legibility)")
++    if hex_ok(vl.get("primary_accent")) and hex_ok(vl.get("secondary_accent")) \
++            and hue_dist(hue(vl["primary_accent"]), hue(vl["secondary_accent"])) < 30:
++        ctx.error("primary_accent and secondary_accent hues are too close (<30 degrees)")
++    fams = vl.get("preferred_visual_families", [])
++    if len(fams) < 2 or any(f not in VALID_VISUAL_MODELS for f in fams):
++        ctx.error(f"visual_language.preferred_visual_families needs >=2 values from {sorted(VALID_VISUAL_MODELS)}")
++    if sp.get("scale_mode") not in VALID_SCALE_MODES:
++        ctx.error(f"Invalid sonic_palette.scale_mode: {sp.get('scale_mode')}")
++    if sp.get("timbre_family") not in VALID_TIMBRE_FAMILIES:
++        ctx.error(f"Invalid sonic_palette.timbre_family: {sp.get('timbre_family')}")
++    if not re.fullmatch(r"[A-G][#b]?[1-4]", str(sp.get("root_note", ""))):
++        ctx.error("sonic_palette.root_note must look like 'D2' or 'F#1' (octave 1-4)")
++    if not isinstance(sp.get("base_bpm"), (int, float)) or not 40 <= sp["base_bpm"] <= 180:
++        ctx.error("sonic_palette.base_bpm must be a number between 40 and 180")
++
++    # --- refrain
++    refrain = bp.get("refrain") or ""
++    if refrain:
++        if words(refrain) > 6:
++            ctx.error("refrain must be <=6 words")
++        if norm_phrase(refrain) in {norm_phrase(r) for r in blacklist()["exact_match_banned"]["refrains"]}:
++            ctx.error(f"refrain '{refrain}' is a banned default; derive one from this topic's own vocabulary")
++
++    # --- obvious set, canon, native-term smuggling
++    if len([s for s in bp["obvious_set"] if isinstance(s, str)]) < 6:
++        ctx.error("obvious_set needs >=6 short terms (the clichés for THIS topic that you will avoid)")
++    elif sum(words(s) > 4 for s in bp["obvious_set"]) > len(bp["obvious_set"]) / 3:
++        ctx.warn("many obvious_set entries are long; use 1-4 word terms so they can be matched")
++    waived = make_waiver(bp)
++    for n in bp.get("topic_native_terms", []):
++        for cat, terms in blacklist()["terms"].items():
++            for t in terms:
++                if t.casefold() in str(n).casefold() and not waived(t):
++                    ctx.error(f"topic_native_terms contains '{n}' (blacklisted: '{t}') but no retrieved "
++                              f"source's title/evidence mentions it. Native terms must come from your research.")
++    report_canon(ctx, "blueprint", bp, waived, BP_EXEMPT)
++    report_obvious(ctx, "blueprint", bp, bp, BP_EXEMPT)
++
++    if novelty:
++        check_novelty(ctx, bp, ledger)
++    return bp
++
++
++# --------------------------------------------------------------------------- script
++def validate_script(ws: Path, bp: dict | None, ctx: Ctx):
++    sc = safe_load(ws / "02_script.json", ctx)
++    if sc is None:
++        return None
++    acts = sc.get("acts", [])
++    if not isinstance(acts, list) or any(not isinstance(a, dict) for a in acts):
++        ctx.error("02_script.json 'acts' must be a list of objects")
++        return sc
++    if any(not isinstance(a.get("beats", []), list) or any(not isinstance(b, dict) for b in a.get("beats", []))
++           for a in acts):
++        ctx.error("every act's 'beats' must be a list of objects")
++        return sc
++    if not (3 <= len(acts) <= 7):
++        ctx.warn(f"02_script.json has {len(acts)} acts (recommended 3-7)")
++    bp = bp or {}
++    silent = bp.get("mode") == "silent_visual"
++    mechs = {m.get("id"): m for m in bp.get("domain_mechanisms", []) if isinstance(m, dict)}
++    src = {s.get("id"): s for s in bp.get("sources", []) if isinstance(s, dict)}
++    retrieved = {i for i, s in src.items() if s.get("retrieved")}
++    banned_refrains = {norm_phrase(r) for r in blacklist()["exact_match_banned"]["refrains"]}
++    banned_tails = {t.casefold() for t in blacklist()["exact_match_banned"]["chapter_label_tails"]}
++
++    est_total, n_beats, pivots, footnotes, illustrative, sentence_lens = 0.0, 0, 0, 0, 0, []
++    models_used = []
++    for ai, act in enumerate(acts):
++        if act.get("act_id") != f"act_{ai}":
++            ctx.error(f"act #{ai} must have act_id 'act_{ai}' (got '{act.get('act_id')}')")
++        label = act.get("hud_chapter_label", "")
++        if not re.match(rf"^{ai + 1:02d} : \S", label):
++            ctx.error(f"act_{ai}: hud_chapter_label must look like '{ai + 1:02d} : TOPIC-NATIVE PHRASE' (got '{label}')")
++        elif label.split(" : ", 1)[1].strip().casefold() in banned_tails:
++            ctx.error(f"act_{ai}: chapter label '{label}' is a leftover default; name the chapter with a noun from THIS topic")
++        if not act.get("beats"):
++            ctx.error(f"act_{ai}: no beats")
++        for beat in act.get("beats", []):
++            bid = beat.get("beat_id", "<unknown>")
++            n_beats += 1
++            vm = beat.get("visual_model")
++            if vm not in VALID_VISUAL_MODELS:
++                ctx.error(f"{bid}: invalid visual_model '{vm}'")
++            models_used.append(vm)
++            if beat.get("audio_cue") not in VALID_AUDIO_CUES:
++                ctx.error(f"{bid}: invalid audio_cue '{beat.get('audio_cue')}'")
++            tr = beat.get("transition_in")
++            if tr not in VALID_TRANSITIONS:
++                ctx.error(f"{bid}: invalid transition_in '{tr}'")
++            if n_beats > 1 and tr == "fade_from_black":
++                ctx.warn(f"{bid}: avoid mid-essay 'fade_from_black' (use cross_dissolve/pan)")
++
++            mid = beat.get("mechanism_id")
++            mech = mechs.get(mid)
++            if mech is None:
++                ctx.error(f"{bid}: mechanism_id '{mid}' is not in blueprint.domain_mechanisms")
++            else:
++                labels = {t.get("label") for t in mech.get("telemetry_metrics", []) if isinstance(t, dict)}
++                tm = beat.get("telemetry_metrics") or []
++                if not tm:
++                    ctx.warn(f"{bid}: telemetry_metrics is empty")
++                for lbl in tm:
++                    if lbl not in labels:
++                        ctx.error(f"{bid}: telemetry metric '{lbl}' is not defined by mechanism '{mid}' "
++                                  f"(HUD numbers must come from the mechanism's own model)")
++                if mech.get("fidelity") == "illustrative":
++                    illustrative += 1
++
++            vo = (beat.get("vo_text") or "").strip()
++            if silent:
++                if vo:
++                    ctx.error(f"{bid}: silent_visual mode requires empty vo_text")
++                if not (beat.get("headline") or "").strip():
++                    ctx.error(f"{bid}: silent_visual mode requires a concise viewer 'headline'")
++            if beat.get("headline") and not 1 <= words(beat["headline"]) <= 7:
++                ctx.warn(f"{bid}: headline should be 2-6 words")
++            if vo:
++                wc = words(vo)
++                if norm_phrase(vo) in banned_refrains:
++                    ctx.error(f"{bid}: '{vo}' is a banned default pivot line")
++                for s in re.split(r"(?<=[.!?])\s+", vo):
++                    if words(s) > 5:
++                        sentence_lens.append(words(s))
++                    if words(s) > 22:
++                        ctx.error(f"{bid}: a sentence has {words(s)} words; split it (max 22)")
++                if wc <= 5:
++                    pivots += 1
++                if re.search(r"\d", vo) and not beat.get("source_ids") and not beat.get("computed_by_simulation"):
++                    ctx.warn(f"{bid}: VO contains a number but the beat has neither source_ids nor "
++                             f"computed_by_simulation=true")
++            est_vo = max(1.5, words(vo) / 2.3) if vo else 0.0
++            lead = num(ctx, f"{bid}: lead_in_sec", beat.get("lead_in_sec", 0.0), 0.0)
++            hold = num(ctx, f"{bid}: hold_after_sec", beat.get("hold_after_sec", 0.0), 0.0)
++            est_total += lead + est_vo + hold
++
++            # --- footnote honesty
++            fn = (beat.get("footnote") or "").strip()
++            tag = beat.get("epistemic_tag") or ""
++            if tag and tag not in VALID_EPISTEMIC_TAGS:
++                ctx.error(f"{bid}: invalid epistemic_tag '{tag}'")
++            if fn:
++                footnotes += 1
++                if len(fn) > 110:
++                    ctx.error(f"{bid}: footnote exceeds 110 chars ({len(fn)})")
++                elif len(fn) > 90:
++                    ctx.warn(f"{bid}: footnote exceeds 90 chars ({len(fn)})")
++                if tag not in VALID_EPISTEMIC_TAGS:
++                    ctx.error(f"{bid}: a footnote needs an epistemic_tag from {sorted(VALID_EPISTEMIC_TAGS)}")
++                elif tag in TAG_SUFFIX and not fn.endswith(TAG_SUFFIX[tag]):
++                    ctx.error(f"{bid}: '{tag}' footnotes must end with '{TAG_SUFFIX[tag]}'")
++                if tag == "verified" and not any(
++                        i in retrieved for i in (beat.get("source_ids") if isinstance(beat.get("source_ids"), list) else [])):
++                    ctx.error(f"{bid}: 'verified' requires source_ids pointing at a retrieved source. "
++                              f"If you recalled this from memory, tag it 'unchecked'.")
++                for i in (beat.get("source_ids") if isinstance(beat.get("source_ids"), list) else []):
++                    if i not in src:
++                        ctx.error(f"{bid}: source_id '{i}' is not in blueprint.sources")
++
++    # --- whole-script checks
++    if bp.get("target_duration_sec") is not None:
++        target = num(ctx, "target_duration_sec", bp["target_duration_sec"], 0.0)
++        ratio = abs(est_total - target) / max(1.0, target)
++        if target <= 0:
++            pass
++        elif ratio > 0.30:
++            ctx.error(f"Estimated script duration {est_total:.0f}s is {ratio * 100:.0f}% off target {target:.0f}s")
++        elif ratio > 0.15:
++            ctx.warn(f"Estimated script duration {est_total:.1f}s differs from target {target:.1f}s by {ratio * 100:.1f}%")
++    if n_beats and illustrative / n_beats > 0.25:
++        ctx.error(f"{illustrative}/{n_beats} beats run on purely illustrative mechanisms (max 25%)")
++    if n_beats >= 6 and len(set(models_used)) < 3:
++        ctx.warn("fewer than 3 distinct visual_models across the film; vary the lenses on the shared system")
++    if not silent and pivots < 2:
++        ctx.warn(f"only {pivots} short pivot line(s); use at least 2 isolated 2-5 word lines with a hold")
++    if sentence_lens:
++        avg = sum(sentence_lens) / len(sentence_lens)
++        if not 5 <= avg <= 14:
++            ctx.warn(f"average sentence length {avg:.1f} words; aphoristic cadence targets 6-12")
++    if footnotes < 3:
++        ctx.warn(f"only {footnotes} footnoted beat(s); aim for at least 3")
++    refrain = norm_phrase(bp.get("refrain", ""))
++    if refrain and not silent and refrain not in norm_phrase(" ".join(iter_strings(sc))):
++        ctx.warn("blueprint.refrain never appears in the script")
++
++    waived = make_waiver(bp)
++    report_canon(ctx, "script", sc, waived)
++    report_obvious(ctx, "script", sc, bp)
++    return sc
++
++
++# --------------------------------------------------------------------------- timeline
++def validate_timeline(ws: Path, ctx: Ctx):
++    tl = safe_load(ws / "03_timeline.json", ctx)
++    if tl is None:
++        return None
++    for key in ("title", "mode", "seed", "fps", "width", "height", "total_frames", "sonic_palette",
++                "visual_language", "closing_type", "acts", "beats"):
++        if key not in tl:
++            ctx.error(f"03_timeline.json missing required key: {key}")
++    beats, acts = tl.get("beats", []), tl.get("acts", [])
++    if not beats or not acts:
++        ctx.error("03_timeline.json acts/beats cannot be empty")
++        return tl
++    if not isinstance(beats, list) or not isinstance(acts, list) \
++            or any(not isinstance(x, dict) for x in beats + acts):
++        ctx.error("03_timeline.json 'acts' and 'beats' must be lists of objects")
++        return tl
++
++    expected = 0
++    by_act: dict[str, list[dict]] = {}
++    for beat in beats:
++        bid = beat.get("beat_id", "<unknown>")
++        for req in ("act_id", "audio_cue", "visual_model", "mechanism_id", "fidelity_badge", "lead_in_sec",
++                    "hold_after_sec", "vo_start_frame", "vo_end_frame", "telemetry_metrics", "transition_in"):
++            if req not in beat:
++                ctx.error(f"03_timeline.json beat {bid} missing preserved key: {req}")
++        sf, ef = beat.get("start_frame", -1), beat.get("end_frame", -1)
++        vsf, vef = beat.get("vo_start_frame", -1), beat.get("vo_end_frame", -1)
++        if any(isinstance(v, bool) or not isinstance(v, int) for v in (sf, ef, vsf, vef)):
++            ctx.error(f"{bid}: start/vo_start/vo_end/end frames must be integers")
++            continue
++        if sf != expected:
++            ctx.error(f"{bid}: start_frame {sf} != expected {expected}")
++        if not (sf <= vsf <= vef <= ef):
++            ctx.error(f"{bid}: invalid frame ordering ({sf}, {vsf}, {vef}, {ef})")
++        expected = ef
++        by_act.setdefault(beat.get("act_id"), []).append(beat)
++    if expected != tl.get("total_frames"):
++        ctx.error(f"total_frames {tl.get('total_frames')} != last beat end_frame {expected}")
++    for act in acts:
++        group = by_act.get(act.get("act_id"), [])
++        if not group:
++            ctx.error(f"timeline act {act.get('act_id')} has no beats")
++        elif act.get("start_frame") != group[0].get("start_frame") or act.get("end_frame") != group[-1].get("end_frame"):
++            ctx.error(f"timeline act {act.get('act_id')} frame span does not match its beats")
++    return tl
++
++
++# --------------------------------------------------------------------------- telemetry
++def validate_telemetry(ws: Path, tl: dict | None, ctx: Ctx):
++    path = ws / "04_telemetry.jsonl"
++    if not path.exists():
++        ctx.error(f"Missing {path.name}")
++        return
++    count, bad = 0, 0
++    with path.open("r", encoding="utf-8") as f:
++        for line in f:
++            if not line.strip():
++                continue
++            if bad >= 5:
++                ctx.error("04_telemetry.jsonl: stopping after 5 errors")
++                break
++            try:
++                row = json.loads(line)
++            except json.JSONDecodeError:
++                ctx.error(f"04_telemetry.jsonl row {count}: invalid JSON")
++                break
++            problems = []
++            if row.get("frame") != count:
++                problems.append(f"frame={row.get('frame')} != {count}")
++            for k in ("beat_progress", "energy", "density", "pitch_hint"):
++                v = row.get(k)
++                if not isinstance(v, (int, float)) or not math.isfinite(v) or not 0.0 <= v <= 1.0:
++                    problems.append(f"{k}={v} outside [0, 1]")
++            cx = row.get("centroid_x")
++            if not isinstance(cx, (int, float)) or not math.isfinite(cx) or not -1.0 <= cx <= 1.0:
++                problems.append(f"centroid_x={cx} outside [-1, 1]")
++            for field in ("events", "audio_cues"):
++                if field not in row:
++                    problems.append(f"missing {field}")
++                else:
++                    for e in row[field]:
++                        if e not in TELEMETRY_EVENTS:
++                            problems.append(f"{field} contains unknown cue '{e}' (allowed: {sorted(TELEMETRY_EVENTS)})")
++            if problems:
++                bad += 1
++                ctx.error(f"04_telemetry.jsonl frame {count}: " + "; ".join(problems))
++            count += 1
++    if tl and count != tl.get("total_frames"):
++        ctx.error(f"04_telemetry.jsonl row count {count} != timeline.total_frames {tl.get('total_frames')}")
++
++
++# --------------------------------------------------------------------------- leak scan
++def validate_leak(ws: Path, bp: dict | None, ctx: Ctx):
++    if bp is None:
++        return
++    waived = make_waiver(bp)
++    scanned = 0
++    for p in sorted(ws.glob("*.py")):
++        scanned += 1
++        text = p.read_text(encoding="utf-8", errors="ignore")
++        seen = set()
++        for cat, term in canon_hits(text, waived):
++            if term not in seen:
++                seen.add(term)
++                ctx.error(f"{p.name}: contains '{term}' ({cat}); generated code borrowed a default "
++                          f"reference or a leftover identifier instead of using the blueprint")
++        for item in obvious_items(bp):
++            if term_re(item).search(text):
++                ctx.error(f"{p.name}: contains '{item}' from the blueprint's obvious_set")
++    if scanned == 0:
++        ctx.warn("leak scan: no generated *.py files found in the workspace yet")
++
++
++# --------------------------------------------------------------------------- ledger commands
++def record_run(ws: Path, ledger: Path, ctx: Ctx):
++    bp = safe_load(ws / "01_blueprint.json", ctx)
++    if bp is None:
++        return
++    entry = signature(bp)
++    entry["recorded_at"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
++    ledger.parent.mkdir(parents=True, exist_ok=True)
++    with ledger.open("a", encoding="utf-8") as f:
++        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
++    print(f"Recorded '{entry['slug']}' in {ledger}")
++
++
++def show_ledger(ledger: Path):
++    for e in read_ledger(ledger)[-6:]:
++        print(f"- {e.get('slug')}: archetype={e.get('narrative_archetype')} closing={e.get('closing_type')} "
++              f"key={e.get('root_note')} {e.get('scale_mode')} timbre={e.get('timbre_family')}\n"
++              f"    accents={e.get('primary_accent')}/{e.get('secondary_accent')} "
++              f"families={e.get('visual_families')} refrain={e.get('refrain')!r}")
++
++
++# --------------------------------------------------------------------------- main
++def main() -> int:
++    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
++    ap.add_argument("workspace", type=Path, nargs="?")
++    ap.add_argument("--stage", choices=["blueprint", "script", "timeline", "telemetry", "leak", "all"], default="all")
++    ap.add_argument("--ledger", type=Path)
++    ap.add_argument("--no-novelty", action="store_true", help="skip cross-run novelty checks (user use only)")
++    ap.add_argument("--record", action="store_true")
++    ap.add_argument("--show-ledger", action="store_true")
++    args = ap.parse_args()
++
++    if args.show_ledger:
++        ledger = args.ledger or (args.workspace.resolve().parent / "_ledger.jsonl" if args.workspace
++                                 else Path("workspace/_ledger.jsonl"))
++        show_ledger(ledger)
++        return 0
++    if args.workspace is None:
++        ap.error("workspace is required")
++    ws = args.workspace
++    ledger = args.ledger or ws.resolve().parent / "_ledger.jsonl"
++    ctx = Ctx()
++
++    try:
++        if args.record:
++            record_run(ws, ledger, ctx)
++        else:
++            st = args.stage
++            bp = None
++            if st in ("blueprint", "script", "leak", "all"):
++                bp = validate_blueprint(ws, ctx, ledger, novelty=not args.no_novelty and st in ("blueprint", "all"))
++            if st in ("script", "all"):
++                validate_script(ws, bp, ctx)
++            tl = validate_timeline(ws, ctx) if st in ("timeline", "telemetry", "all") else None
++            if st in ("telemetry", "all"):
++                validate_telemetry(ws, tl, ctx)
++            if st == "leak" or (st == "all" and any(ws.glob("*.py"))):
++                validate_leak(ws, bp, ctx)
++    except Exception as e:  # malformed input must produce a readable error, never a traceback
++        ctx.error(f"could not finish validating because an artifact has an unexpected structure "
++                  f"({type(e).__name__}: {e}). Check that lists are lists, objects are objects, "
++                  f"numbers are numbers, and no <placeholder> text was left in.")
++
++    for w in ctx.warnings:
++        print(f"WARN: {w}", file=sys.stderr)
++    for e in ctx.errors:
++        print(f"ERROR: {e}", file=sys.stderr)
++    if ctx.errors:
++        return 1
++    if not args.record:
++        print("OK: workspace artifacts passed validation.")
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/.agents/skills/essay-narrative-architect/SKILL.md b/.agents/skills/essay-narrative-architect/SKILL.md
+index 15c70e4..fed3d07 100644
+--- a/.agents/skills/essay-narrative-architect/SKILL.md
++++ b/.agents/skills/essay-narrative-architect/SKILL.md
+@@ -1,129 +1,156 @@
+ ---
+ name: essay-narrative-architect
+-description: Designs a topic-native narrative blueprint, bespoke act structure, aphoristic voiceover script, sonic palette, and epistemically honest footnotes for any subject in a Telemetry-Noir documentary style. Use when turning any topic into an audiovisual essay script.
++description: Designs a topic-native narrative blueprint, bespoke act structure, aphoristic voiceover script, sonic palette, and epistemically honest footnotes for any subject in a Telemetry-Noir documentary style. Grounds the design in light research, lists the topic's obvious clichés to avoid, and ties every on-screen number to a real model or data. Use when turning any topic into an audiovisual essay script.
+ ---
+ 
+ # Essay Narrative Architect
+ 
+-Transform any input topic `[T]` into `01_blueprint.json` and `02_script.json`. Write taut, visual-first documentary prose with zero conversational filler—while letting the subject matter itself dictate the structure, metaphors, pacing, and visual models.
++Transform any input topic `[T]` into `01_blueprint.json` and `02_script.json`. Write taut, visual-first documentary prose with zero conversational filler, while letting the subject matter itself dictate the structure, metaphors, pacing, and visual models.
++
++Before starting, run `python ../essay-film-director/scripts/validate_workspace.py --show-ledger workspace/<slug>`. It lists what recent essays already used (archetypes, keys, accents, refrains). Choose differently.
+ 
+ ## Anti-Template Rule (Critical)
+ 
+-Never force unrelated topics into a predetermined plot, fixed act names, or borrowed mathematical clichés.
+-- **Do NOT** default to "a point in a void", polygon-doubling limits, Mandelbrot zooms, stereographic spheres, or "we are the loop" endings unless the user's topic literally concerns geometry, fractals, or dynamical systems.
+-- **Do** invent chapter titles, telemetry variables, visual metaphors, and sound palettes directly from the mechanics, history, or phenomena of `[T]`.
++Never force unrelated topics into a predetermined plot, fixed act names, or borrowed "profound" references.
++- A famous idea belongs in the essay only if `[T]` is literally about it. Reaching for a celebrated reference to sound deep is the exact failure this pipeline was rebuilt to avoid; the validator keeps a blacklist and will reject it.
++- Invent chapter titles, telemetry variables, visual metaphors, refrains, and sound palettes directly from the mechanics, history, or phenomena of `[T]`.
++- Every value in the JSON templates below is a `<placeholder>`. Never copy a template value; choose each one for `[T]`.
++- Test for genericity: *would this choice work unchanged in an essay on a different topic?* If yes, replace it.
++
++## Step 0: Ground the topic (keep it light)
++
++1. **Research.** If you have search or fetch tools, make 3-8 retrievals covering: how it actually works (find the **named model, equation, or method practitioners use**), real numbers with units, a dataset worth plotting, and one genuine controversy or open question. Open pages to read figures; do not rely on snippets. Record each as `sources[]` with `retrieved: true`, its real `url`, and an `evidence` line (what it supports).
++2. **No tools?** Set `research_mode: "from_memory"` and leave `sources` empty. Everything you write is then unchecked: tag footnotes `unchecked`, never `verified`, and tell the user to verify before publishing. Never invent a source.
++3. **Write the obvious set.** List 6-12 short terms (1-4 words each) for what a generic AI-made video on `[T]` would show, say, or cite, plus any celebrated references it might borrow. These are forbidden for this essay; the validator matches them literally, so write terms, not sentences.
++
++## Step 1: Choose a topic-native strategy (`01_blueprint.json`)
+ 
+-## Step 1: Select a Topic-Native Narrative Strategy (`01_blueprint.json`)
++Write **three** one-line candidate approaches in `archetype_candidates`, spanning at least two archetypes, then pick the best fit. (Or compose a custom `3-7` act progression and name it `custom:<name>`.)
+ 
+-Choose the structural archetype that best fits `[T]` (or compose a custom `3–7` act progression):
++1. `causal_cascade`: Trigger -> Propagation -> Bottleneck / Feedback -> Macro Consequence -> Lever. For systems with delayed or amplified effects.
++2. `scale_emergence`: Micro Agent -> Local Interaction -> Emergent Pattern -> Boundary Constraint -> Redesign. For many small actors producing a large pattern.
++3. `mystery_falsification`: Observed Anomaly -> Early Hypothesis -> Counter-Evidence -> Revised Mechanism -> Open Frontier. For topics defined by an unresolved puzzle.
++4. `phase_transition`: Baseline Equilibrium -> Rising Stress -> Tipping Point -> New Regime. For topics with a before and an after.
++5. `contrast_tradeoff`: Model A -> Model B -> Stress-Test Collision -> Synthesis. For competing designs or methods.
++6. `anatomy`: Establish one real object -> dissect part by part -> add the parts back up as a ledger.
++7. `relay_journey`: Follow one unit (a package, molecule, dollar, request) through the system until it exits.
++8. `stress_test`: Nominal operation -> rising load -> first symptom -> failure -> aftermath.
++9. `ledger_timeline`: Origin -> decisions as eras -> turning point -> present tally, with a running counter.
++10. `counterfactual`: The world as it is -> remove one thing -> first ripple -> reorganization.
++11. `census`: One instance -> ten -> a million; watch anecdote turn into statistics.
+ 
+-1. **Causal Cascade:** Trigger $\to$ Propagation $\to$ Bottleneck / Feedback $\to$ Macro Consequence $\to$ Lever / Mitigation *(e.g., supply chain shocks, autoimmune flare-ups, structural fatigue)*.
+-2. **Scale & Emergence:** Micro Agent $\to$ Local Interaction $\to$ Emergent Pattern $\to$ Boundary Constraint $\to$ System Redesign *(e.g., urban traffic jams, murmurations, antibiotic resistance)*.
+-3. **Mystery & Falsification:** Observed Anomaly $\to$ Early Hypothesis $\to$ Counter-Evidence $\to$ Revised Mechanism $\to$ Open Frontier *(e.g., Bronze Age collapse, rogue waves, sleep consolidation)*.
+-4. **Phase Transition & Evolution:** Baseline Equilibrium $\to$ Rising Stress $\to$ Tipping Point $\to$ New Regime *(e.g., printing press adoption, coral bleaching, transistor scaling)*.
+-5. **Contrast & Trade-Off:** Model A $\to$ Model B $\to$ Stress-Test Collision $\to$ Synthesis *(e.g., centralized vs. mesh grids, AC vs. DC, markets vs. central planning)*.
++Pick by the topic's natural verb (cascade, dissect, follow, stress, count, compare, ask). Do not reuse an archetype from the last two runs.
+ 
+-Define `01_blueprint.json`:
++Choose `closing_type` for the ending you have earned: `resolve`, `unresolved` (leave the best open question standing), `reversal`, `fade_out`, `hard_cut`, or `tally`. Do not default to a tidy resolution.
+ 
+ ```json
+ {
+   "title": "<CONCISE ESSAY TITLE>",
+   "subtitle": "<short framing line specific to the topic>",
+   "topic": "<user topic>",
+-  "mode": "narrated",
+-  "target_duration_sec": 240,
+-  "narrative_archetype": "causal_cascade",
+-  "core_question": "<The central question or tension driving the essay>",
+-  "domain_mechanisms": [
+-    {
+-      "name": "<Mechanism or variable specific to [T]>",
+-      "role": "<What it explains or controls>",
+-      "telemetry_metrics": [
+-        {"label": "<HUD LABEL>", "unit": "<unit>", "range": [0, 100]}
+-      ]
+-    }
+-  ],
+-  "visual_language": {
+-    "primary_accent": "#6CE5E8",
+-    "secondary_accent": "#D49B54",
+-    "preferred_visual_families": ["discrete_network", "time_series_spectral"]
+-  },
+-  "sonic_palette": {
+-    "mood": "<e.g., taut_mechanical | contemplative_warm | brittle_crystalline | kinetic_pulse>",
+-    "root_note": "C2",
+-    "scale_mode": "dorian",
+-    "timbre_family": "plucked_karplus",
+-    "base_bpm": 84
+-  }
++  "slug": "<kebab-case>",
++  "mode": "<narrated | silent_visual>",
++  "target_duration_sec": "<number>",
++  "research_mode": "<retrieved | from_memory>",
++  "sources": [{"id": "s1", "title": "<>", "publisher": "<>", "url": "<real url>", "retrieved": true, "evidence": "<what it supports, <=120 chars>"}],
++  "topic_native_terms": ["<terms insiders use>"],
++  "obvious_set": ["<6-12 short clichés for this topic>"],
++  "obvious_retained": [],
++  "archetype_candidates": [{"archetype": "<id>", "one_line": "<approach>"}, {"archetype": "<id>", "one_line": "<>"}, {"archetype": "<id>", "one_line": "<>"}],
++  "narrative_archetype": "<one of the three>",
++  "closing_type": "<id>",
++  "core_question": "<the central question or tension driving the essay>",
++  "refrain": "<optional, <=6 words, from this topic's own vocabulary>",
++  "domain_mechanisms": [{
++    "id": "mech1", "name": "<mechanism or variable specific to [T]>", "role": "<what it explains or controls>",
++    "fidelity": "<real_model | real_data | schematic | illustrative>",
++    "model": "<the update rule or equation, or the dataset and how it is plotted>",
++    "data_url": "<only for real_data>", "source_ids": ["s1"],
++    "telemetry_metrics": [{"label": "<HUD LABEL>", "unit": "<unit>", "range": ["<lo>", "<hi>"]}]
++  }],
++  "visual_language": {"primary_accent": "<#RRGGBB>", "secondary_accent": "<#RRGGBB>", "preferred_visual_families": ["<family>", "<family>"]},
++  "sonic_palette": {"mood": "<word>", "root_note": "<note+octave 1-4>", "scale_mode": "<mode>", "timbre_family": "<timbre>", "base_bpm": "<40-180>"}
+ }
+ ```
+ 
+-Choose `sonic_palette` authentically for `[T]`:
+-- `scale_mode`: `dorian`, `minor_pentatonic`, `lydian`, `phrygian`, `just_intonation`, or `whole_tone`.
+-- `timbre_family`: `warm_analog_pad`, `plucked_karplus`, `glass_harmonic`, `percussive_clockwork`, or `wind_granular`.
+-- `primary_accent` / `secondary_accent`: Pick 2–3 colors from `#FFF4DC`, `#D49B54`, `#6CE5E8`, `#B689FF`, `#FF7AA8`, `#7CE38B`, `#FF9B6A` that contrast cleanly against `#07080B`.
+-
+-## Step 2: Author the Script (`02_script.json`)
+-
+-Build `3–7` acts (`act_0` through `act_{N-1}`) with topic-native `hud_chapter_label` values (e.g., `01 : THE BOTTLENECK`, `02 : LATENT HEAT`, `03 : COUNTER-EVIDENCE`).
+-
+-### Writing & Pacing Rules
+-1. **Visual Lead-In Before Narration:** Give every beat `lead_in_sec` (`0.8–2.0s`) so the graphic transforms on screen *before* the voice explains it.
+-2. **Aphoristic Documentary Cadence:**
+-   - Average `6–14` words per sentence. Zero conversational filler (*"Today we'll explore..."*, *"In this video..."*).
+-   - Use short anchor statements (`2–5` words) followed by `hold_after_sec` (`1.2–2.8s`) after key turns.
+-   - Support silent breathing beats (`vo_text: ""`, `lead_in_sec: 0.0`, `hold_after_sec: 2.5–4.0`) for pure visual/audio transitions.
+-3. **Viewer-Facing Beat Headlines (Required in `silent_visual` Mode):**
+-   - Give beats a crisp `headline` (`2–6` words, e.g., `"FLOW HAS A CEILING."`) and optional `subheadline` (`<= 8` words) so the visual carries its takeaway cleanly even without voiceover (optional in `narrated` mode when voice carries the point).
+-4. **Shared System Thread & Transition Continuity:**
+-   - Carry one persistent core simulation, dataset, or spatial model across beats where possible (zooming in, projecting into phase space, slicing, or A/B testing that same system) rather than inventing unrelated slide graphics per beat.
+-   - Use `fade_from_black` only on `act_0_beat_01` (opening). Use `cross_dissolve`, `camera_pan`, `zoom_focus`, `split_wipe`, or `camera_pullback` between inner beats so the film flows without blackouts.
+-5. **Duration Budget Calibration:**
+-   - Estimate initial VO duration with `est_vo_sec = max(1.5, word_count / 2.3)` when `vo_text` is non-empty, else `0.0`.
+-   - Ensure total estimated runtime `sum(lead_in_sec + est_vo_sec + hold_after_sec)` lands within `±15%` of `target_duration_sec` in `01_blueprint.json`.
+-6. **Epistemic Honesty Rail:**
+-   - Attach a concise `footnote` (`<= 90` chars) and `epistemic_tag` to beats making empirical, historical, or comparative claims:
+-     - `verified`: Name + year/source (`"Framingham Heart Study cohort data, 1948–present"`).
+-     - `disputed`: Append `"— disputed"`.
+-     - `open_question`: Append `"— still an open question"`.
+-     - `analogy`: Append `"— structural analogy, not identity"`.
+-   - Leave `footnote: ""` on purely descriptive/observational beats.
+-
+-### Output Schema (`02_script.json`)
+-
+-Every beat must specify a `visual_model` (chosen from the 6 visual families in `telemetry-scene-composer`), concrete `visual_directive`, `telemetry_metrics` to show in the HUD, and a generic expressive `audio_cue`:
++**Fidelity ladder** (on-screen numbers must come from the mechanism's own model; prefer the highest rank):
++- `real_model`: the model practitioners use, written out in `model` with parameters you can source.
++- `real_data`: a real dataset, plotted. Needs a `data_url` the composer can download; if none is reachable, use `schematic`.
++- `schematic`: a faithful toy model. The screen will show a SCHEMATIC badge.
++- `illustrative`: a pure visual metaphor. Last resort (at most 25% of mechanisms); the screen will show an ILLUSTRATIVE badge.
++
++Give each mechanism 2-4 `telemetry_metrics`; those become the HUD readouts, so they must be real quantities its `model` computes.
++
++Choose `sonic_palette` and visuals authentically for `[T]`:
++- `scale_mode`: `dorian`, `minor_pentatonic`, `major_pentatonic`, `lydian`, `phrygian`, `aeolian`, `mixolydian`, `harmonic_minor`, `just_intonation`, or `whole_tone`.
++- `timbre_family`: `warm_analog_pad`, `plucked_karplus`, `glass_harmonic`, `percussive_clockwork`, `wind_granular`, `bowed_string`, or `metal_bar`.
++- Accents: any colors with at least 5:1 contrast on `#07080B` and hues 30 degrees or more apart. A curated starting pool: `#D49B54`, `#6CE5E8`, `#B689FF`, `#FF7AA8`, `#7CE38B`, `#FF9B6A`, `#7AA8FF`, `#E8D36A`, `#4DE3B0`. Pick from the topic's own imagery (materials, instruments, light), not from habit; the validator rejects a pair identical to the previous run.
++- `preferred_visual_families`: from the composer's families (`continuous_field`, `discrete_network`, `phase_trajectory`, `time_series_spectral`, `spatial_schematic`, `comparative_split`, `agent_swarm`, `flow_ledger`, `geo_map`).
++
++## Step 2: Author the script (`02_script.json`)
++
++Build `3-7` acts (`act_0` through `act_{N-1}`) with topic-native `hud_chapter_label` values numbered from `01` (so `act_0` is `01 : ...`). Name chapters with a noun from `[T]`, never an abstract role.
++
++### Writing & pacing rules
++1. **Visual lead-in before narration.** Give every beat `lead_in_sec` (`0.8-2.0 s`) so the graphic transforms on screen *before* the voice explains it.
++2. **Aphoristic documentary cadence.**
++   - Average `6-14` words per sentence. Zero conversational filler ("Today we'll explore...", "In this video...").
++   - Use short anchor statements (`2-5` words) followed by `hold_after_sec` (`1.2-2.8 s`) after key turns, at least two per essay, in the topic's own words.
++   - Support silent breathing beats (`vo_text: ""`, `lead_in_sec: 0.0`, `hold_after_sec: 2.5-4.0`) for pure visual/audio transitions.
++3. **Viewer-facing beat headlines (required in `silent_visual` mode).** Give beats a crisp `headline` (`2-6` words) and optional `subheadline` (`<= 8` words) so the visual carries its takeaway without voiceover. In `silent_visual` mode every `vo_text` is empty.
++4. **Shared system thread and transition continuity.**
++   - Carry one persistent core simulation, dataset, or spatial model across beats where possible (zooming in, slicing, A/B testing the same system), but vary the `visual_model` lens so the film uses at least three families.
++   - Use `fade_from_black` only on `act_0_beat_01`. Between inner beats use `cross_dissolve`, `camera_pan`, `zoom_focus`, `split_wipe`, `camera_pullback`, `match_cut`, or `time_scrub`, and keep one on-screen element constant across each cut.
++5. **Duration budget.** Estimate VO as `est_vo_sec = max(1.5, word_count / 2.3)` when `vo_text` is non-empty, else `0.0`. Total `sum(lead_in_sec + est_vo_sec + hold_after_sec)` should land within `±15%` of `target_duration_sec`.
++6. **Numbers are earned.** A figure in the VO either cites `source_ids` or is computed live by the mechanism (`computed_by_simulation: true`). Never invent statistics.
++7. **Epistemic honesty rail.** Attach a concise `footnote` (`<= 90` chars) and `epistemic_tag` to beats making empirical, historical, or comparative claims. Leave `footnote: ""` and `epistemic_tag: ""` on purely descriptive beats. Required endings:
++   - `verified`: Name + year/source. Allowed **only** when `source_ids` points at a retrieved source.
++   - `unchecked`: recalled from memory; append `"— unchecked"`. Use this for any claim you did not retrieve.
++   - `disputed`: append `"— disputed"`.
++   - `open_question`: append `"— still an open question"`.
++   - `analogy`: append `"— structural analogy, not identity"`. Use only when the research shows a real structural link, not a resemblance.
++8. **Close as declared.** The last act realizes `closing_type`. If it is `unresolved`, end on the research's best open question, not a summary.
++
++### Output schema (`02_script.json`)
++
++Every beat names the `mechanism_id` it runs on, a `visual_model`, a concrete `visual_directive`, `telemetry_metrics` (labels defined by that mechanism), and an `audio_cue`:
+ 
+ ```json
+ {
+   "title": "<ESSAY TITLE>",
+   "subtitle": "<topic-specific subtitle>",
+-  "acts": [
+-    {
+-      "act_id": "act_0",
+-      "hud_chapter_label": "01 : <TOPIC-NATIVE CHAPTER>",
+-      "mood": "<act mood>",
+-      "chord_root": "C2",
+-      "beats": [
+-        {
+-          "beat_id": "act_0_beat_01",
+-          "visual_model": "discrete_network",
+-          "headline": "<CRISP VIEWER HEADLINE>",
+-          "subheadline": "<Optional 1-line framing subheadline>",
+-          "visual_directive": "<Exact spatial action, elements, camera motion, and parameter change>",
+-          "telemetry_metrics": ["ACTIVE_NODES", "THROUGHPUT"],
+-          "vo_text": "<Concise, domain-specific narration line.>",
+-          "lead_in_sec": 1.2,
+-          "hold_after_sec": 1.5,
+-          "footnote": "",
+-          "epistemic_tag": "verified",
+-          "transition_in": "fade_from_black",
+-          "audio_cue": "calm_entry"
+-        }
+-      ]
+-    }
+-  ]
++  "acts": [{
++    "act_id": "act_0",
++    "hud_chapter_label": "01 : <TOPIC-NATIVE CHAPTER>",
++    "mood": "<act mood>",
++    "chord_root": "<note in the essay's scale>",
++    "beats": [{
++      "beat_id": "act_0_beat_01",
++      "mechanism_id": "<id from domain_mechanisms>",
++      "visual_model": "<family>",
++      "headline": "<CRISP VIEWER HEADLINE>",
++      "subheadline": "<optional 1-line framing>",
++      "visual_directive": "<exact spatial action, elements, camera motion, and parameter change>",
++      "telemetry_metrics": ["<LABEL from the mechanism>"],
++      "vo_text": "<concise, domain-specific narration line>",
++      "lead_in_sec": "<0.8-2.0>",
++      "hold_after_sec": "<0.4-2.8>",
++      "footnote": "",
++      "epistemic_tag": "",
++      "source_ids": [],
++      "computed_by_simulation": false,
++      "transition_in": "<fade_from_black on the first beat only, else another transition>",
++      "audio_cue": "<cue>"
++    }]
++  }]
+ }
+ ```
+ 
+-Allowed `audio_cue` values:
++Allowed `audio_cue` values (every one has a defined sound in `procedural-sonifier`):
+ `calm_entry`, `pulse_tick`, `tension_rise`, `state_shift`, `converge`, `diverge`, `burst`, `impact_drop`, `swell_peak`, `quiet_breath`.
++
++## Gate and self-audit
++
++Run `python ../essay-film-director/scripts/validate_workspace.py workspace/<slug> --stage blueprint` after the blueprint and `--stage script` after the script. Fix every ERROR in the artifact; never edit the validator or the blacklist.
++
++Before handing off, ask of each chapter, mechanism, analogy, and anchor line: *what in my research produced this?* If you cannot point to something, it came from habit; replace it. Then give the user a three-line summary: the approach you chose, the two you set aside, and why.
+diff --git a/.agents/skills/infinite-essay-director/SKILL.md b/.agents/skills/infinite-essay-director/SKILL.md
+deleted file mode 100644
+index 1f0ed17..0000000
+--- a/.agents/skills/infinite-essay-director/SKILL.md
++++ /dev/null
+@@ -1,73 +0,0 @@
+----
+-name: infinite-essay-director
+-description: Orchestrates the end-to-end creation of a code-computed, Telemetry-Noir procedural audiovisual essay on any topic. Use when a user asks to create an explainer film, generative video essay, procedural documentary, or audiovisual simulation from any subject.
+----
+-
+-# Infinite Essay Director
+-
+-You are the showrunner and technical director for a deterministic, code-computed audiovisual essay pipeline. Every visual frame, telemetry readout, voiceover beat, and synthesized sound must share one master timeline clock (`03_timeline.json`).
+-
+-**Core Design Principle — Style Without a Fixed Plot:**
+-This pipeline enforces a *craft and aesthetic discipline* (dark Telemetry-Noir framing, code-computed visuals, live domain telemetry, epistemic honesty footnotes, aphoristic narration, and data-driven sound), **not** a fixed storyline, act count, or visual motif. Every topic must get a topic-native narrative arc, domain-authentic visual models, and an appropriate sonic palette.
+-
+-## Workspace Initialization
+-
+-Create a deterministic workspace folder before generating any files:
+-
+-```text
+-workspace/<kebab-topic-slug>/
+-├── 01_blueprint.json      # Topic-native narrative strategy, sonic palette & visual language
+-├── 02_script.json         # Multi-act script, VO lines, visual directives, epistemic footnotes
+-├── 03_timeline.json       # Master clock + preserved visual/audio cues (fps, total_frames, beats)
+-├── 04_telemetry.jsonl     # Per-frame simulation metrics & audio event/cue triggers
+-├── render_frames.py       # Deterministic frame + telemetry generator
+-├── synthesize_audio.py    # Code-computed score + data sonification
+-├── preview/               # Keyframe contact sheets & test stills
+-├── frames/                # Full render output (frame_%06d.png)
+-├── audio/
+-│   ├── vo_beats/          # Individual measured VO beat wav files (when narrated)
+-│   ├── vo.wav             # Timeline-aligned narration track (when narrated)
+-│   ├── score.wav          # Synthesized score + sonification (48kHz stereo)
+-│   └── master.wav         # Final normalized master mix
+-├── final_essay.mp4        # Final muxed deliverable
+-└── qa_report.md           # Duration, loudness, and frame-inspection audit
+-```
+-
+-## Execution Pipeline & Quality Gates
+-
+-Run the four sub-skills in sequence, validating each gate before advancing. If `scripts/validate_workspace.py` is available alongside this skill, run it after each stage.
+-
+-1. **Concept & Script (`essay-narrative-architect`)**
+-   - **Inputs:** User topic, target runtime (default `180–420s`), technical depth, mode (`narrated` or `silent_visual`).
+-   - **Outputs:** `01_blueprint.json` and `02_script.json`.
+-   - **Gate:**
+-     - Confirm the chosen narrative archetype and `3–7` acts genuinely fit the topic (never a generic recycled template).
+-     - Confirm estimated total duration (`sum(lead_in_sec + est_vo_sec + hold_after_sec)`) is within `±15%` of `target_duration_sec`.
+-     - Confirm every non-trivial empirical, historical, or cross-domain claim has a valid `epistemic_tag` (`verified`, `disputed`, `open_question`, or `analogy`) and a concise `footnote` (`<= 90` chars).
+-     - Confirm `sonic_palette` and `visual_language` are tailored to the topic.
+-
+-2. **Simulation & Scene Composition (`telemetry-scene-composer`)**
+-   - **Inputs:** `01_blueprint.json`, `02_script.json`.
+-   - **Outputs:** Initial `03_timeline.json`, `render_frames.py`, `04_telemetry.jsonl` (`--telemetry-only`), and `preview/` stills (`--preview-keyframes`).
+-   - **Gate:**
+-     - Confirm `03_timeline.json` preserves `sonic_palette`, per-act `mood`/`chord_root`, and per-beat `visual_model`, `audio_cue`, `lead_in_sec`, and `hold_after_sec`.
+-     - Confirm `render_frames.py` animates from normalized beat progress (`0.0 → 1.0`) and `vo_start_frame` so later timing locks never desync visuals.
+-     - Inspect `preview/` keyframes: confirm 4-corner Telemetry HUD never collides with central graphics, footnotes fit inside the bottom safe zone, and HUD variables display domain-authentic computed state.
+-
+-3. **Procedural Audio Scoring (`procedural-sonifier`)**
+-   - **Inputs:** `03_timeline.json`, `04_telemetry.jsonl`.
+-   - **Outputs:** `synthesize_audio.py` and initial `audio/score.wav`.
+-   - **Gate:**
+-     - Confirm instrumentation, scale/tuning, and texture match `sonic_palette` in `03_timeline.json`.
+-     - Verify zero `NaN`/`Inf` samples, peak level `<= -3.0 dBFS`, exact sample count `int(round((total_frames / fps) * sample_rate))`, and audible response to `04_telemetry.jsonl` metrics and `audio_cues`.
+-
+-4. **Timing Lock, Render & Assembly (`code-film-assembler`)**
+-   - **Inputs:** `01_blueprint.json`, `02_script.json`, `03_timeline.json`, `render_frames.py`, `synthesize_audio.py`.
+-   - **Outputs:** Locked `03_timeline.json`, synced `04_telemetry.jsonl`, `audio/score.wav`, `audio/vo.wav` (if narrated), `frames/*.png`, `final_essay.mp4`, and `qa_report.md`.
+-   - **Gate:**
+-     - If narrated and measured VO durations shifted `03_timeline.json`, confirm `render_frames.py --telemetry-only` and `synthesize_audio.py` were re-run *before* rendering `frames/`.
+-     - Confirm `abs(video_duration - audio_duration) < 0.05s`, integrated loudness `-16 LUFS ± 1.0`, true peak `<= -1.0 dBTP`, and zero visual defects across sampled QA frames.
+-
+-## Execution Modes
+-- **Draft mode (`--draft`):** Render at `1280x720`, `30 fps` for rapid end-to-end review.
+-- **Final mode (`--final`):** Render at `1920x1080` (or `3840x2160` if requested), `60 fps`.
+diff --git a/.agents/skills/infinite-essay-director/scripts/validate_workspace.py b/.agents/skills/infinite-essay-director/scripts/validate_workspace.py
+deleted file mode 100644
+index c91e1b2..0000000
+--- a/.agents/skills/infinite-essay-director/scripts/validate_workspace.py
++++ /dev/null
+@@ -1,227 +0,0 @@
+-#!/usr/bin/env python3
+-"""Validate workspace artifacts across the Infinite Essay Skills pipeline.
+-
+-Usage:
+-  python validate_workspace.py <workspace_dir> [--stage blueprint|script|timeline|telemetry|all]
+-"""
+-
+-from __future__ import annotations
+-
+-import argparse
+-import json
+-import math
+-import sys
+-from pathlib import Path
+-
+-VALID_EPISTEMIC_TAGS = {"verified", "disputed", "open_question", "analogy"}
+-VALID_SCALE_MODES = {
+-    "dorian",
+-    "minor_pentatonic",
+-    "lydian",
+-    "phrygian",
+-    "just_intonation",
+-    "whole_tone",
+-}
+-VALID_TIMBRE_FAMILIES = {
+-    "warm_analog_pad",
+-    "plucked_karplus",
+-    "glass_harmonic",
+-    "percussive_clockwork",
+-    "wind_granular",
+-}
+-VALID_VISUAL_MODELS = {
+-    "continuous_field",
+-    "discrete_network",
+-    "phase_trajectory",
+-    "time_series_spectral",
+-    "spatial_schematic",
+-    "comparative_split",
+-}
+-VALID_AUDIO_CUES = {
+-    "calm_entry",
+-    "pulse_tick",
+-    "tension_rise",
+-    "state_shift",
+-    "converge",
+-    "diverge",
+-    "burst",
+-    "impact_drop",
+-    "swell_peak",
+-    "quiet_breath",
+-}
+-
+-
+-def load_json(path: Path) -> dict:
+-    with path.open("r", encoding="utf-8") as f:
+-        return json.load(f)
+-
+-
+-def validate_blueprint(ws: Path, errors: list[str], warnings: list[str]) -> dict | None:
+-    path = ws / "01_blueprint.json"
+-    if not path.exists():
+-        errors.append(f"Missing {path.name}")
+-        return None
+-    bp = load_json(path)
+-    for key in ("title", "topic", "target_duration_sec", "narrative_archetype", "sonic_palette"):
+-        if key not in bp:
+-            errors.append(f"01_blueprint.json missing required key: {key}")
+-
+-    sonic = bp.get("sonic_palette", {})
+-    if sonic.get("scale_mode") not in VALID_SCALE_MODES:
+-        errors.append(f"Invalid sonic_palette.scale_mode: {sonic.get('scale_mode')}")
+-    if sonic.get("timbre_family") not in VALID_TIMBRE_FAMILIES:
+-        errors.append(f"Invalid sonic_palette.timbre_family: {sonic.get('timbre_family')}")
+-    if not bp.get("domain_mechanisms"):
+-        warnings.append("01_blueprint.json has empty domain_mechanisms")
+-    return bp
+-
+-
+-def validate_script(ws: Path, bp: dict | None, errors: list[str], warnings: list[str]) -> dict | None:
+-    path = ws / "02_script.json"
+-    if not path.exists():
+-        errors.append(f"Missing {path.name}")
+-        return None
+-    sc = load_json(path)
+-    acts = sc.get("acts", [])
+-    if not (3 <= len(acts) <= 7):
+-        warnings.append(f"02_script.json has {len(acts)} acts (recommended 3-7)")
+-
+-    est_total = 0.0
+-    is_silent = bool(bp and bp.get("mode") == "silent_visual")
+-    beat_index = 0
+-    for act in acts:
+-        for beat in act.get("beats", []):
+-            bid = beat.get("beat_id", "<unknown>")
+-            if beat.get("visual_model") not in VALID_VISUAL_MODELS:
+-                errors.append(f"{bid}: invalid visual_model '{beat.get('visual_model')}'")
+-            if beat.get("audio_cue") not in VALID_AUDIO_CUES:
+-                errors.append(f"{bid}: invalid audio_cue '{beat.get('audio_cue')}'")
+-            tag = beat.get("epistemic_tag")
+-            if tag not in VALID_EPISTEMIC_TAGS:
+-                errors.append(f"{bid}: invalid epistemic_tag '{tag}'")
+-            footnote = beat.get("footnote", "")
+-            if len(footnote) > 90:
+-                warnings.append(f"{bid}: footnote exceeds 90 chars ({len(footnote)})")
+-            if not beat.get("telemetry_metrics"):
+-                warnings.append(f"{bid}: telemetry_metrics is empty")
+-            if is_silent and not (beat.get("headline") or "").strip():
+-                warnings.append(f"{bid}: silent_visual mode should include a concise viewer 'headline'")
+-            if beat_index > 0 and beat.get("transition_in") == "fade_from_black":
+-                warnings.append(f"{bid}: avoid mid-essay 'fade_from_black' (use cross_dissolve/pan)")
+-
+-            vo_text = (beat.get("vo_text") or "").strip()
+-            est_vo = max(1.5, len(vo_text.split()) / 2.3) if vo_text else 0.0
+-            est_total += float(beat.get("lead_in_sec", 0.0)) + est_vo + float(beat.get("hold_after_sec", 0.0))
+-            beat_index += 1
+-
+-    if bp and bp.get("target_duration_sec"):
+-        target = float(bp["target_duration_sec"])
+-        ratio = abs(est_total - target) / max(1.0, target)
+-        if ratio > 0.15:
+-            warnings.append(
+-                f"Estimated script duration {est_total:.1f}s differs from target {target:.1f}s by {ratio*100:.1f}%"
+-            )
+-    return sc
+-
+-
+-def validate_timeline(ws: Path, errors: list[str]) -> dict | None:
+-    path = ws / "03_timeline.json"
+-    if not path.exists():
+-        errors.append(f"Missing {path.name}")
+-        return None
+-    tl = load_json(path)
+-    for key in ("fps", "width", "height", "total_frames", "sonic_palette", "acts", "beats"):
+-        if key not in tl:
+-            errors.append(f"03_timeline.json missing required key: {key}")
+-
+-    beats = tl.get("beats", [])
+-    acts = tl.get("acts", [])
+-    if not beats or not acts:
+-        errors.append("03_timeline.json acts/beats cannot be empty")
+-        return tl
+-
+-    expected_start = 0
+-    for beat in beats:
+-        bid = beat.get("beat_id", "<unknown>")
+-        for req in ("audio_cue", "visual_model", "lead_in_sec", "hold_after_sec", "vo_start_frame", "vo_end_frame"):
+-            if req not in beat:
+-                errors.append(f"03_timeline.json beat {bid} missing preserved key: {req}")
+-        sf, ef = beat.get("start_frame", -1), beat.get("end_frame", -1)
+-        vsf, vef = beat.get("vo_start_frame", -1), beat.get("vo_end_frame", -1)
+-        if sf != expected_start:
+-            errors.append(f"{bid}: start_frame {sf} != expected {expected_start}")
+-        if not (sf <= vsf <= vef <= ef):
+-            errors.append(f"{bid}: invalid frame ordering ({sf}, {vsf}, {vef}, {ef})")
+-        expected_start = ef
+-
+-    if expected_start != tl.get("total_frames"):
+-        errors.append(f"total_frames {tl.get('total_frames')} != last beat end_frame {expected_start}")
+-    return tl
+-
+-
+-def validate_telemetry(ws: Path, tl: dict | None, errors: list[str]) -> None:
+-    path = ws / "04_telemetry.jsonl"
+-    if not path.exists():
+-        errors.append(f"Missing {path.name}")
+-        return
+-    count = 0
+-    with path.open("r", encoding="utf-8") as f:
+-        for idx, line in enumerate(f):
+-            if not line.strip():
+-                continue
+-            row = json.loads(line)
+-            if row.get("frame") != idx:
+-                errors.append(f"04_telemetry.jsonl line {idx}: frame={row.get('frame')} != {idx}")
+-                break
+-            for k in ("beat_progress", "energy", "density", "pitch_hint"):
+-                v = row.get(k)
+-                if not isinstance(v, (int, float)) or not math.isfinite(v) or not (0.0 <= v <= 1.0):
+-                    errors.append(f"04_telemetry.jsonl frame {idx}: {k}={v} outside [0, 1]")
+-                    break
+-            cx = row.get("centroid_x")
+-            if not isinstance(cx, (int, float)) or not math.isfinite(cx) or not (-1.0 <= cx <= 1.0):
+-                errors.append(f"04_telemetry.jsonl frame {idx}: centroid_x={cx} outside [-1, 1]")
+-                break
+-            if "audio_cues" not in row:
+-                errors.append(f"04_telemetry.jsonl frame {idx}: missing audio_cues field")
+-                break
+-            count += 1
+-
+-    if tl and count != tl.get("total_frames"):
+-        errors.append(f"04_telemetry.jsonl row count {count} != timeline.total_frames {tl.get('total_frames')}")
+-
+-
+-def main() -> int:
+-    parser = argparse.ArgumentParser()
+-    parser.add_argument("workspace", type=Path)
+-    parser.add_argument(
+-        "--stage",
+-        choices=["blueprint", "script", "timeline", "telemetry", "all"],
+-        default="all",
+-    )
+-    args = parser.parse_args()
+-
+-    ws = args.workspace
+-    errors: list[str] = []
+-    warnings: list[str] = []
+-
+-    bp = validate_blueprint(ws, errors, warnings) if args.stage in ("blueprint", "script", "all") else None
+-    if args.stage in ("script", "all"):
+-        validate_script(ws, bp, errors, warnings)
+-    tl = validate_timeline(ws, errors) if args.stage in ("timeline", "telemetry", "all") else None
+-    if args.stage in ("telemetry", "all"):
+-        validate_telemetry(ws, tl, errors)
+-
+-    for w in warnings:
+-        print(f"WARN: {w}", file=sys.stderr)
+-    for e in errors:
+-        print(f"ERROR: {e}", file=sys.stderr)
+-
+-    if errors:
+-        return 1
+-    print("OK: workspace artifacts passed validation.")
+-    return 0
+-
+-
+-if __name__ == "__main__":
+-    raise SystemExit(main())
+diff --git a/.agents/skills/procedural-sonifier/SKILL.md b/.agents/skills/procedural-sonifier/SKILL.md
+index cca1e8b..cadc070 100644
+--- a/.agents/skills/procedural-sonifier/SKILL.md
++++ b/.agents/skills/procedural-sonifier/SKILL.md
+@@ -1,6 +1,6 @@
+ ---
+ name: procedural-sonifier
+-description: Synthesizes a topic-adaptive, frame-accurate ambient score and data sonification soundtrack in pure code from timeline and simulation telemetry logs. Use when scoring procedural essays without stock music.
++description: Synthesizes a topic-adaptive, frame-accurate ambient score and data sonification soundtrack in pure code from timeline and simulation telemetry logs, with key, scale, timbre and ending taken from the essay's own blueprint. Use when scoring procedural essays without stock music.
+ ---
+ 
+ # Procedural Sonifier
+@@ -13,21 +13,32 @@ Build `synthesize_audio.py` using Python (`numpy`, `scipy.signal`, `soundfile`)
+ - `--telemetry <path>` (default `04_telemetry.jsonl`)
+ - `--out <path>` (default `audio/score.wav`)
+ - `--sample-rate <int>` (default `48000`)
++- `--seed <int>` (default `timeline.seed`; every stochastic texture uses this seeded RNG, so two runs give identical bytes)
+ 
+ Exact output length MUST equal `int(round((timeline.total_frames / timeline.fps) * sample_rate))` samples.
+ 
+ ## Step 1: Derive Sound Design From `sonic_palette`
+ 
+-Never hardcode one default timbre or scale for every topic. Read `sonic_palette` (`mood`, `root_note`, `scale_mode`, `timbre_family`, `base_bpm`) and per-act `chord_root` / `mood` from `03_timeline.json`:
++Never hardcode one default timbre or scale for every topic. Read `sonic_palette` (`mood`, `root_note`, `scale_mode`, `timbre_family`, `base_bpm`), per-act `chord_root` / `mood`, and `closing_type` from `03_timeline.json`:
++
++1. **Scale Quantizer:** Build frequency tables from `root_note` using the semitone offsets of `scale_mode`:
++
++   | mode | offsets | mode | offsets |
++   | --- | --- | --- | --- |
++   | `dorian` | 0 2 3 5 7 9 10 | `aeolian` | 0 2 3 5 7 8 10 |
++   | `lydian` | 0 2 4 6 7 9 11 | `mixolydian` | 0 2 4 5 7 9 10 |
++   | `phrygian` | 0 1 3 5 7 8 10 | `harmonic_minor` | 0 2 3 5 7 8 11 |
++   | `minor_pentatonic` | 0 3 5 7 10 | `major_pentatonic` | 0 2 4 7 9 |
++   | `whole_tone` | 0 2 4 6 8 10 | `just_intonation` | ratios 1, 9/8, 5/4, 4/3, 3/2, 5/3, 15/8 |
+ 
+-1. **Scale Quantizer:** Build frequency tables from `root_note` using `scale_mode`:
+-   - `dorian`, `minor_pentatonic`, `lydian`, `phrygian`, `just_intonation`, `whole_tone`.
+ 2. **Timbre Engine (`timbre_family`):** Implement distinct synthesis voices selected by `sonic_palette.timbre_family`:
+    - `warm_analog_pad`: Band-limited detuned saw/triangle layers + slow LFO low-pass sweep.
+    - `plucked_karplus`: Karplus-Strong delay-line string plucks with damped feedback for rhythmic or mechanistic subjects.
+    - `glass_harmonic`: Pure additive/FM partials with bell-like inharmonic decay for microscopic, optical, or crystalline subjects.
+    - `percussive_clockwork`: Crisp filtered impulse ticks, marimba/woodblock modal resonators, and subtle tempo-locked grids (`base_bpm`).
+    - `wind_granular`: Dual-formant bandpassed pink noise + slow harmonic swells for earth, climate, historical, or atmospheric subjects.
++   - `bowed_string`: Sawtooth through a narrow resonant band-pass with a slow (`1–2 s`) attack and gentle vibrato.
++   - `metal_bar`: Sine modes at ratios `1 : 2.4 : 5.9 : 9.0` with long decays and sparse soft strikes.
+ 
+ ## Step 2: 3-Layer Synthesis Architecture
+ 
+@@ -35,9 +46,19 @@ Never hardcode one default timbre or scale for every topic. Read `sonic_palette`
+    - Evolve chord voicings across acts around each act's `chord_root` and `mood` (never locking every essay to the same progression).
+    - Modulate filter cutoff (`180 Hz – 1800 Hz`) smoothly using interpolated `density` from `04_telemetry.jsonl`.
+    - Crossfade smoothly over `2.0–3.5s` across act transitions.
++   - **Ending.** The last act realizes `timeline.closing_type`:
++
++     | closing | score |
++     | --- | --- |
++     | `resolve` | Consonant open chord (root, fifth, octave) held, then silence. |
++     | `unresolved` | Suspended chord (second or fourth in place of the third) that never resolves; fade on that tone. |
++     | `reversal` | The first act's chord returns, transposed a fourth or recolored by the final mood. |
++     | `fade_out` | Voices drop out one at a time until a single partial remains, then silence. |
++     | `hard_cut` | Everything stops together on the final frame (declicked), followed by room silence. |
++     | `tally` | One soft tone per unit the film counted at the end, then silence. |
+ 
+ 2. **Layer B — Telemetry Events & Script Cues (Meso Sync)**
+-   - Scan both `events[]` and `audio_cues[]` in `04_telemetry.jsonl` at `sample_idx = int(frame / fps * sample_rate)`, synthesizing each trigger using the active `timbre_family` and `scale_mode`:
++   - Scan both `events[]` and `audio_cues[]` in `04_telemetry.jsonl` at `sample_idx = int(frame / fps * sample_rate)`, synthesizing each trigger using the active `timbre_family` and `scale_mode`. This is the complete vocabulary; the composer and script may use nothing else:
+      - `calm_entry`: Gentle harmonic swell (`1.8s`).
+      - `pulse_tick`: Crisp `10–18ms` bandpassed transient aligned to `pitch_hint`; auto-thin or compress gain above `20/sec` so dense bursts stay clean.
+      - `tension_rise`: Soft filtered noise/harmonic lift (`1.2–2.0s`, capped `<= -12 dB` below the bed and low-passed below `2.2 kHz` so it never sounds siren-like).
+@@ -49,6 +70,7 @@ Never hardcode one default timbre or scale for every topic. Read `sonic_palette`
+      - `swell_peak`: Full harmonic chord bloom (`2.5s`) fading smoothly.
+      - `quiet_breath`: Gentle low-pass dip / decay into near-silence.
+      - `act_transition`: Subtle structural chime marking chapter change.
++   - An unrecognized cue must never crash the script: print a warning, play a plain `pulse_tick`, and carry on.
+ 
+ 3. **Layer C — Continuous Data Sonification (Micro Sync)**
+    - Quantize `pitch_hint` (`0.0–1.0`) onto the active `scale_mode` pitch lattice.
+@@ -60,3 +82,7 @@ Never hardcode one default timbre or scale for every topic. Read `sonic_palette`
+ - If `timeline.mode == "narrated"`, gently carve `-2.5 dB` around `900 Hz – 2.5 kHz` on the harmonic bed so speech sits cleanly above the score.
+ - High-pass non-bass layers at `85 Hz`.
+ - Peak-normalize `audio/score.wav` to `-3.0 dBFS` and assert `np.isfinite(audio).all()` before writing.
++
++## Self-check
++
++Print a short table of every cue name found in the telemetry and how many voices were scheduled. Any cue the script requested that never fired, or any cue that fired unhandled, means a contract problem upstream; report it instead of hiding it.
+diff --git a/.agents/skills/telemetry-scene-composer/SKILL.md b/.agents/skills/telemetry-scene-composer/SKILL.md
+index aed5c8f..8d97cf5 100644
+--- a/.agents/skills/telemetry-scene-composer/SKILL.md
++++ b/.agents/skills/telemetry-scene-composer/SKILL.md
+@@ -1,17 +1,19 @@
+ ---
+ name: telemetry-scene-composer
+-description: Builds a deterministic Python procedural graphics renderer with a 4-corner Telemetry-Noir HUD, topic-adaptive visual simulations and diagrams, normalized beat timing, and per-frame telemetry logging. Use when turning a blueprint and script into computed frames and telemetry.
++description: Builds a deterministic Python procedural graphics renderer with a 4-corner Telemetry-Noir HUD, simulations that run each blueprint mechanism's real model or data, normalized beat timing, fidelity badges, and per-frame telemetry logging. Use when turning a blueprint and script into computed frames and telemetry.
+ ---
+ 
+ # Telemetry Scene Composer
+ 
+-Implement a pure, deterministic CPU renderer (`render_frames.py`, using Python + `numpy` + `scipy.ndimage` with either `pycairo` or `Pillow` `2×` supersampling/`aggdraw`) where every pixel and HUD number at frame `i` is a deterministic function of `03_timeline.json` and normalized beat progress.
++Implement a pure, deterministic CPU renderer (`render_frames.py`, using Python + `numpy` + `scipy.ndimage` with either `pycairo` or `Pillow` `2×` supersampling/`aggdraw`) where every pixel and HUD number at frame `i` is a deterministic function of `03_timeline.json`, the blueprint's mechanisms, and normalized beat progress.
+ 
+ > **Multiprocessing Guarantee:** Use CPU 2D vector rendering (`pycairo` if available, or `Pillow` + `aggdraw`/2× supersampling if Cairo is absent—never stall trying to compile Cairo) + `numpy` so `--workers <N>` (`ProcessPoolExecutor`) runs reliably across CPU cores without OpenGL or browser context collisions. (Use `moderngl` only if explicitly requested for single-worker GPU rendering.)
+ 
++**Locked vs. yours.** The look (palette neutrals, HUD, type, bloom, citation rail, scaling) is locked below and identical in every essay. The content (what is simulated, how it is drawn, which metrics are shown) comes from the blueprint's `domain_mechanisms`. Never bring in a solver, visual, or event name from memory of another film; implement what the blueprint says.
++
+ ## Step 1: Build Initial `03_timeline.json`
+ 
+-Convert `01_blueprint.json` + `02_script.json` into exact frame spans **while preserving all downstream metadata** so `procedural-sonifier` and `code-film-assembler` share one complete contract.
++Convert `01_blueprint.json` + `02_script.json` into exact frame spans **while preserving all downstream metadata** so `procedural-sonifier` and `code-film-assembler` share one complete contract. `validate_workspace.py --stage timeline` checks that nothing is dropped.
+ 
+ Compute initial VO duration per beat:
+ - If `vo_text.strip()` is non-empty: `est_vo_sec = max(1.5, len(vo_text.split()) / 2.3)`
+@@ -24,67 +26,46 @@ Compute frame bounds sequentially (`fps = 60` final, or `30` in `--draft`):
+ - `vo_start_frame = start_frame + lead_in_frames`
+ - `vo_end_frame = vo_start_frame + vo_frames`
+ - `end_frame = vo_end_frame + hold_frames`
++- Each beat's `start_frame` equals the previous beat's `end_frame`; each act spans its first beat's start to its last beat's end; `total_frames` equals the last `end_frame`.
++
++`seed` is the first 8 hex digits of the SHA-256 of the slug, as an integer, so different topics never share noise textures. `fidelity_badge` is `""` for `real_model`/`real_data` mechanisms, `"SCHEMATIC"` for `schematic`, `"ILLUSTRATIVE"` for `illustrative`.
+ 
+ ```json
+ {
+   "title": "<ESSAY TITLE>",
+   "subtitle": "<topic subtitle>",
+-  "mode": "narrated",
++  "slug": "<slug>",
++  "mode": "<narrated | silent_visual>",
++  "seed": "<integer>",
++  "research_mode": "<retrieved | from_memory>",
++  "closing_type": "<from blueprint>",
+   "fps": 60,
+   "width": 1920,
+   "height": 1080,
+-  "total_frames": 14400,
+-  "visual_language": {
+-    "primary_accent": "#6CE5E8",
+-    "secondary_accent": "#D49B54",
+-    "preferred_visual_families": ["discrete_network", "time_series_spectral"]
+-  },
+-  "sonic_palette": {
+-    "mood": "taut_mechanical",
+-    "root_note": "C2",
+-    "scale_mode": "dorian",
+-    "timbre_family": "plucked_karplus",
+-    "base_bpm": 84
+-  },
+-  "acts": [
+-    {
+-      "act_id": "act_0",
+-      "hud_chapter_label": "01 : <TOPIC-NATIVE CHAPTER>",
+-      "mood": "measured_tension",
+-      "chord_root": "C2",
+-      "start_frame": 0,
+-      "end_frame": 2400
+-    }
+-  ],
+-  "beats": [
+-    {
+-      "beat_id": "act_0_beat_01",
+-      "act_id": "act_0",
+-      "visual_model": "discrete_network",
+-      "headline": "<CRISP VIEWER HEADLINE>",
+-      "subheadline": "<Optional 1-line subheadline>",
+-      "visual_directive": "<Exact spatial directive from script>",
+-      "telemetry_metrics": ["ACTIVE_NODES", "THROUGHPUT"],
+-      "vo_text": "<Narration line or empty string>",
+-      "lead_in_sec": 1.2,
+-      "hold_after_sec": 1.5,
+-      "start_frame": 0,
+-      "end_frame": 280,
+-      "vo_start_frame": 72,
+-      "vo_end_frame": 190,
+-      "vo_active": true,
+-      "footnote": "",
+-      "epistemic_tag": "verified",
+-      "transition_in": "fade_from_black",
+-      "audio_cue": "calm_entry"
+-    }
+-  ]
++  "total_frames": "<integer>",
++  "visual_language": "<copied from blueprint>",
++  "sonic_palette": "<copied from blueprint>",
++  "acts": [{
++    "act_id": "act_0", "hud_chapter_label": "01 : <TOPIC-NATIVE CHAPTER>", "mood": "<>",
++    "chord_root": "<note>", "start_frame": 0, "end_frame": "<integer>"
++  }],
++  "beats": [{
++    "beat_id": "act_0_beat_01", "act_id": "act_0",
++    "mechanism_id": "<id>", "fidelity_badge": "<'' | SCHEMATIC | ILLUSTRATIVE>",
++    "visual_model": "<family>", "headline": "<>", "subheadline": "<>",
++    "visual_directive": "<exact spatial directive from script>",
++    "telemetry_metrics": ["<LABEL>"], "vo_text": "<narration or empty>",
++    "lead_in_sec": "<number>", "hold_after_sec": "<number>",
++    "start_frame": 0, "end_frame": "<integer>", "vo_start_frame": "<integer>", "vo_end_frame": "<integer>",
++    "vo_active": true, "footnote": "", "epistemic_tag": "", "source_ids": [],
++    "transition_in": "<name>", "audio_cue": "<cue>"
++  }]
+ }
+ ```
+ 
+ ## Step 2: Telemetry-Noir Visual Design Tokens
+ 
+-Use the signature Telemetry-Noir palette while pulling `primary_accent` and `secondary_accent` from `03_timeline.json.visual_language`:
++Use the signature Telemetry-Noir palette while pulling `primary_accent` and `secondary_accent` from `03_timeline.json.visual_language` (they differ per essay; the neutrals below do not):
+ 
+ ```json
+ {
+@@ -112,17 +93,17 @@ Implement automatic font fallback discovery across the lists above so missing fo
+ Compute `scale = height / 1080.0` and define every margin, font size, stroke width, and diagram coordinate proportionally (or in normalized `[0.0, 1.0]` canvas coordinates). Never hardcode `720p` or `1080p` pixel constants—`render_frames.py` must scale identically across `720p` (`--draft`), `1080p`, `1440p`, and `4K`. Keep corner HUD, axis labels, and citations at `>= 14 * scale` px (`14px` at `1080p`, `~10px` at `720p`) so labels stay legible on mobile screens.
+ 
+ **No Internal Schema Leaks:**
+-Never display internal pipeline keys (`visual_model`, `epistemic_tag`, `act_0`, raw `t_sim=...` debug dumps) inside the HUD. Measure text widths via Cairo `text_extents` or Pillow `textbbox` before drawing so adjacent HUD strings never overlap.
++Never display internal pipeline keys (`visual_model`, `epistemic_tag`, `mechanism_id`, `act_0`, raw `t_sim=...` debug dumps) inside the HUD. Measure text widths via Cairo `text_extents` or Pillow `textbbox` before drawing so adjacent HUD strings never overlap.
+ 
+ Reserve `48 * scale` outer safe margins (`48px` at `1080p`). Keep HUD opacity restrained (`~0.78` primary, `~0.48` muted) so central graphics dominate:
+ 1. **Top-Left:** Line 1: `<ESSAY TITLE>` (`15 * scale` px mono uppercase). Line 2: `<hud_chapter_label>` (`14 * scale` px mono muted).
+ 2. **Top-Right:** Minimal circular progress indicator filled proportionally to `frame / total_frames`, next to `FRAME {frame:06d} / {total_frames:06d}` and `TC {hh:02d}:{mm:02d}:{ss:02d}:{ff:02d}` (`>= 14 * scale` px mono).
+ 3. **Upper Safe Band (Viewer-Facing Headline):** Whenever `beat.headline` is present (and **always** in `silent_visual` mode), render `beat.headline` (`38–46 * scale` px `display_sans` bold) and optional `beat.subheadline` (`18–22 * scale` px `ink_muted`) cleanly above the main visualization (`y ≈ 11%–18%` of viewport height, clear of top HUD margins).
+-4. **Bottom-Left (Live Domain Telemetry):** `2–4` clean `LABEL = VALUE UNIT` rows (`14–16 * scale` px mono) defined in `beat.telemetry_metrics`, computed straight from the active simulation/data model (e.g., `CONGESTION = 74.2 %`, `TEMP = 31.8 °C`, `LATENCY = 42 ms`).
+-5. **Bottom-Right (Scale / Coordinate Anchor):** Active domain scale or frame reference (`>= 14 * scale` px mono, e.g., `WINDOW = 1950–2025`, `SCALE = 1 : 250 km`, `N = 1,024 AGENTS`).
++4. **Bottom-Left (Live Domain Telemetry):** `2–4` clean `LABEL = VALUE UNIT` rows (`14–16 * scale` px mono) for the labels in `beat.telemetry_metrics`. **Each value must be read from the active mechanism's simulation state or dataset**, scaled to the unit and range its blueprint entry declares. Never drive a displayed number from a decorative sine wave or the frame counter.
++5. **Bottom-Right (Scale / Coordinate Anchor):** Active domain scale or frame reference (`>= 14 * scale` px mono, e.g., `WINDOW = 1950–2025`, `N = 1,024 AGENTS`). When `fidelity_badge` is non-empty, add a second line with the badge text in `secondary_accent` so schematic or illustrative visuals are never mistaken for measurement.
+ 6. **Bottom-Center (Citation Rail):** Centered `14 * scale` px muted text displaying `beat.footnote` (faded smoothly over `0.4s` in/out), constrained within `56%` viewport width so it never collides with bottom-left or bottom-right telemetry.
+ 
+-## Step 4: Topic-Adaptive Visual Families & Time-Invariant Choreography
++## Step 4: Mechanism-Driven Visual Families & Time-Invariant Choreography
+ 
+ **Time-Invariant Animation Rule (Critical):**
+ Downstream `code-film-assembler` will adjust beat frame lengths after measuring real TTS audio. Every beat renderer MUST drive its choreography from normalized beat parameters rather than hardcoded timestamps:
+@@ -130,17 +111,30 @@ Downstream `code-film-assembler` will adjust beat frame lengths after measuring
+ - `lead_in_progress = clamp((frame - beat.start_frame) / max(1, beat.vo_start_frame - beat.start_frame), 0.0, 1.0)`
+ - `vo_progress = clamp((frame - beat.vo_start_frame) / max(1, beat.vo_end_frame - beat.vo_start_frame), 0.0, 1.0)`
+ 
+-Build domain-authentic procedural visualizers tailored to `beat.visual_model` from these general families (never insert unrelated mathematical clichés), keeping one shared simulation/system thread where possible so views feel like lenses on one experiment rather than disconnected slides:
+-1. `continuous_field`: 2D/3D PDEs, heat/diffusion maps, fluid streamlines, wave interference, acoustic/EM fields, orbital mechanics.
++**Implement each mechanism as written.** For every entry in `domain_mechanisms`, write a small class with a pure `state_at(beat_progress)` (computation) separate from `draw(state)` (rasterization); that split keeps `--telemetry-only` fast.
++- `real_model`: implement the `model` rule or equation with the stated parameters and units.
++- `real_data`: download `data_url` into `data/` before rendering and record `data/provenance.json` (url, retrieval date, checksum). No network access inside the frame loop. If the data cannot be fetched, stop and tell the director to change the mechanism to `schematic`; never substitute invented numbers.
++- `schematic`: implement the toy model faithfully to its stated simplification.
++- `illustrative`: a clearly labelled visual metaphor.
++
++**Determinism with parallel workers.** Closed-form mechanisms parallelize trivially. Stateful ones (particles, agents, ODE integration, automata) do not: in the telemetry pass integrate once and save state checkpoints to `cache/<mechanism_id>.npz` (every N frames, small enough that a worker can replay from the nearest checkpoint in under a second). Render workers load checkpoints instead of replaying history, so frames are identical for any `--workers` value.
++
++Draw each beat in the lens named by `beat.visual_model`, keeping one shared simulation/system thread where possible so views feel like lenses on one experiment rather than disconnected slides. The film must use at least three different families, and no two consecutive beats may use the same lens unless the script is deliberately holding one view:
++1. `continuous_field`: 2D/3D PDEs, heat/diffusion maps, fluid streamlines, wave interference, acoustic/EM fields.
+ 2. `discrete_network`: Force-directed causal graphs, supply/transit flows, contagion/cascade propagation, cellular automata, state machines.
+-3. `phase_trajectory`: ODE phase portraits, feedback loops, bifurcation sweeps, Monte Carlo ensembles, agent trajectories.
+-4. `time_series_spectral`: Animated multi-channel curves, FFT spectrograms, probability density shifts, stacked cohort/distribution flows.
++3. `phase_trajectory`: ODE phase portraits, feedback loops, Monte Carlo ensembles, parameter sweeps.
++4. `time_series_spectral`: Animated multi-channel curves, spectrograms, probability density shifts, stacked cohort/distribution flows.
+ 5. `spatial_schematic`: Procedural contour/elevation slices, mechanical or anatomical cross-sections, architectural stress grids, timeline ribbons.
+ 6. `comparative_split`: Synchronized side-by-side parameter comparisons, kinetic typographic callouts, structural matrices (reserved for contrast anchors, always animated).
++7. `agent_swarm`: Many moving individuals (particles, animals, vehicles, cells) with local rules, density maps, trails.
++8. `flow_ledger`: Stock-and-flow or Sankey-style accounting of quantities moving between stages, with running totals.
++9. `geo_map`: Projected maps, routes, spatial diffusion, regional choropleths drawn from real coordinates.
++
++Match the lens to the data (a time series is a trace, a network is a graph). Never insert decorative imagery that no mechanism produces.
+ 
+ **Bloom & Compositing:** Render crisp `max(1.0, 1.5 * scale)` px vector strokes into an `RGBA` buffer (with Pillow, always draw translucent fills/grids on an `RGBA` overlay and combine via `Image.alpha_composite`—drawing RGBA onto an `RGB` image drops alpha), extract bright strokes/accents, apply lightweight dual-radius Gaussian glow (`sigma = 4 * scale, 14 * scale`), and composite over `bg_void`.
+ 
+-**Smooth Transitions (No Mid-Essay Blackouts or Ghosted Headlines):** Reserve `fade_from_black` strictly for `act_0_beat_01` (opening) and optional final fade-out. Across all inner beat and act boundaries, interpolate geometry smoothly over `0.4–0.9s` using `cross_dissolve`, `camera_pan`, `zoom_focus`, `split_wipe`, or `camera_pullback` without dropping to blank black frames. Fade outgoing `headline`/`subheadline` to `0` alpha in the first `40%` of a transition before fading the incoming `headline`/`subheadline` in during the last `40%` so two headlines never double-expose.
++**Smooth Transitions (No Mid-Essay Blackouts or Ghosted Headlines):** Reserve `fade_from_black` strictly for `act_0_beat_01` (opening) and optional final fade-out. Across all inner beat and act boundaries, interpolate geometry smoothly over `0.4–0.9s` using `cross_dissolve`, `camera_pan`, `zoom_focus`, `split_wipe`, `camera_pullback`, `match_cut`, or `time_scrub` without dropping to blank black frames. Keep one on-screen element constant across each cut (the shared system thread) so the film feels like one continuous instrument. Fade outgoing `headline`/`subheadline` to `0` alpha in the first `40%` of a transition before fading the incoming `headline`/`subheadline` in during the last `40%` so two headlines never double-expose.
+ 
+ ## Step 5: Emit Per-Frame Telemetry (`04_telemetry.jsonl`)
+ 
+@@ -152,8 +146,9 @@ Write one JSON line per frame using this exact schema (consumed by `procedural-s
+ 
+ - `beat_progress`, `energy`, `density`, `pitch_hint`: normalized floats in `[0.0, 1.0]`.
+ - `centroid_x`: normalized horizontal focal center in `[-1.0, 1.0]` for stereo panning.
+-- `events`: zero or more simulation-driven triggers from:
+-  `pulse_tick`, `state_shift`, `converge`, `diverge`, `burst`, `swell_peak`, `calm_drop`, `act_transition`.
++- Derive `energy`, `density` and `pitch_hint` from the active mechanism's state, not from the frame index: `energy` = normalized rate of change of its primary quantity; `density` = normalized occupancy or count of salient elements; `pitch_hint` = its primary scalar normalized over its own range. This is what makes the score follow what is on screen.
++- `events`: zero or more simulation-driven triggers, emitted when the simulation crosses a real condition (a threshold passed, a state flipping, two quantities converging), never on a fixed schedule. Allowed values (all have a defined sound):
++  `pulse_tick`, `state_shift`, `converge`, `diverge`, `burst`, `impact_drop`, `swell_peak`, `quiet_breath`, `tension_rise`, `calm_entry`, `act_transition`.
+ - `audio_cues`: on the beat's `start_frame` (or `vo_start_frame` if preferred), emit `[beat.audio_cue]` from `03_timeline.json` so script-level musical cues always reach `procedural-sonifier`.
+ 
+ ## Required CLI Interface for `render_frames.py`
+@@ -162,7 +157,15 @@ Write one JSON line per frame using this exact schema (consumed by `procedural-s
+ - `--timeline <path>` (default `03_timeline.json`)
+ - `--out-dir <path>` (default `frames`)
+ - `--telemetry-out <path>` (default `04_telemetry.jsonl`)
+-- `--telemetry-only` (computes all simulation states and writes `04_telemetry.jsonl` without rendering PNGs—must run in a few seconds)
++- `--telemetry-only` (computes all simulation states, writes `04_telemetry.jsonl` and `cache/` checkpoints without rendering PNGs—must run in a few seconds)
+ - `--preview-keyframes <dir>` (renders 1 PNG per beat midpoint + act transitions into `preview/`)
+ - `--workers <int>` (parallel frame rendering across CPU cores, default `min(8, os.cpu_count() or 4)`)
+ - `--draft` (overrides output to `1280x720` at `30 fps` and scales stroke/font sizes proportionally)
++- `--seed <int>` (default `timeline.seed`)
++
++## Self-check before handing off
++
++1. `python ../essay-film-director/scripts/validate_workspace.py workspace/<slug> --stage timeline`, then `--stage telemetry`, both pass.
++2. Open the preview stills: check HUD collisions, text under `14 * scale` px, a missing fidelity badge on schematic/illustrative beats, ghosted headlines, and any beat that is only decoration.
++3. Run the telemetry pass with two different `--workers` values; the output must be identical.
++4. Search your own `render_frames.py` for names or comments that came from memory of another film instead of from the blueprint (`--stage leak` also checks this).
+diff --git a/.gitignore b/.gitignore
+index 33f055e..77d541f 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -46,3 +46,6 @@ Thumbs.db
+ /educational_animation_guide.md
+ /gameplay improvments.png
+ /vending-machine-secret/
++
++# Test scratch
++tests/**/__pycache__/
+diff --git a/README.md b/README.md
+index dcded32..c3a3181 100644
+--- a/README.md
++++ b/README.md
+@@ -1,39 +1,64 @@
+ # Infinite Essay Skills
+ 
+-A set of five composable [Agent Skills](https://agents.md) that turn **any topic** into a deterministic, code-computed audiovisual essay in a crisp **Telemetry-Noir** documentary aesthetic: a topic-native multi-act script, domain-authentic procedural visuals, a 4-corner live HUD, a synthesized score driven by telemetry, and a final muxed MP4.
++A set of five composable [Agent Skills](https://agents.md) that turn **any topic** into a deterministic, code-computed audiovisual essay in a crisp **Telemetry-Noir** documentary aesthetic: a topic-native multi-act script grounded in research, procedural visuals driven by each topic's own model or data, a 4-corner live HUD, a synthesized score driven by telemetry, and a final muxed MP4.
+ 
+ ## Design Philosophy: Style, Not a Fixed Plot
+ 
+-The visual craft, aphoristic pacing, epistemic citation rail, and single-clock AV synchronization stay consistent across essays—while the narrative structure, chapter labels, visual models, and musical palette adapt completely to the subject matter.
++The visual craft, aphoristic pacing, epistemic citation rail, and single-clock AV synchronization stay consistent across essays, while the narrative structure, chapter labels, mechanisms, and musical palette adapt completely to the subject matter. Three layers, kept apart:
++
++| Layer | What it is |
++| --- | --- |
++| **Locked style** | Void background, neutral ink, 4-corner HUD, mono type, bloom, citation rail, aphoristic cadence, score texture. Identical every run. |
++| **Flexible structure** | One of 11 narrative archetypes (or a custom one), 3-7 acts, and a closing type. Chosen per topic and different from recent runs. |
++| **Generated content** | Chapters, models, datasets, references, refrain, accents, key, timbre. Derived from research on the topic. Never reused. |
+ 
+ ## The Skills
+ 
+ | Skill | Role |
+ | --- | --- |
+-| `infinite-essay-director` | Showrunner. Initializes the workspace, runs the four production skills in order, and enforces quality gates (includes `scripts/validate_workspace.py`). |
+-| `essay-narrative-architect` | Chooses a topic-native narrative archetype, writes a 3–7 act script with aphoristic narration, selects the sonic palette, and tags empirical claims honestly. |
+-| `telemetry-scene-composer` | Builds a deterministic Python/Cairo renderer (`render_frames.py`) with time-invariant choreography, 4-corner domain HUD, and per-frame telemetry. |
+-| `procedural-sonifier` | Synthesizes a topic-adapted ambient/rhythmic score and data sonification (`synthesize_audio.py`) from the timeline and telemetry logs. |
+-| `code-film-assembler` | Locks VO timing (or runs in score-only mode when no TTS is used), renders frames in parallel, masters to `-16 LUFS`, muxes the MP4, and runs QA. |
++| `essay-film-director` | Showrunner. Initializes the workspace, runs the four production skills in order, and enforces quality gates. Owns `scripts/validate_workspace.py` and `references/canon_blacklist.json`. |
++| `essay-narrative-architect` | Grounds the topic (light research + a list of its obvious clichés), picks a topic-native archetype from three candidates, writes the mechanisms and a 3-7 act script, and tags empirical claims honestly. |
++| `telemetry-scene-composer` | Builds a deterministic Python renderer with time-invariant choreography, resolution-independent HUD, mechanism-driven visuals, and per-frame telemetry. |
++| `procedural-sonifier` | Synthesizes a topic-adapted score and data sonification from the timeline and telemetry logs; the ending follows the essay's closing type. |
++| `code-film-assembler` | Locks VO timing (or runs score-only), renders frames in parallel, masters to `-16 LUFS` in two passes, muxes the MP4, runs QA, and records the run. |
+ 
+ ## Pipeline
+ 
+ ```text
+ topic
+-  └─ essay-narrative-architect   → 01_blueprint.json, 02_script.json
+-       └─ telemetry-scene-composer  → 03_timeline.json, render_frames.py, 04_telemetry.jsonl, preview/
++  └─ essay-narrative-architect   → 01_blueprint.json, 02_script.json        gate: --stage blueprint / script
++       └─ telemetry-scene-composer  → 03_timeline.json, render_frames.py, 04_telemetry.jsonl, preview/   gate: --stage timeline / telemetry
+             └─ procedural-sonifier     → synthesize_audio.py, audio/score.wav
+-                 └─ code-film-assembler   → audio/vo.wav (optional), frames/, final_essay.mp4, qa_report.md
++                 └─ code-film-assembler   → vo.wav (optional), frames/, final_essay.mp4, qa_report.md   gate: --stage leak, then --record
+ ```
+ 
+ Every visual frame, HUD readout, narration beat, and sound trigger shares one master clock: `03_timeline.json`.
+ 
++## What the validator checks
++
++`scripts/validate_workspace.py` (standard library only) checks structure *and* content:
++
++- **Structure:** schema and enums, frame contiguity, preserved metadata, telemetry ranges, event vocabulary, duration budget, silent-mode headlines.
++- **Honesty:** `research_mode` is `retrieved` (real URLs, evidence lines) or an honest `from_memory`. `verified` footnotes need a retrieved source; recalled claims must be tagged `unchecked`. Every HUD metric must belong to a mechanism with a stated model, and purely illustrative visuals are capped at 25%.
++- **Originality:** a blacklist of default "profound essay" references and leftovers from the original film (waived only when the topic is genuinely about them); the topic's own obvious-ideas list written in the blueprint; chapter labels and refrains.
++- **Cross-run memory:** `workspace/_ledger.jsonl` remembers each essay's archetype, key, refrain, accents, timbre and visual families, and the next blueprint must differ. The original film is permanently the first entry. Use `--no-novelty` for a deliberate series.
++
++```bash
++V=.agents/skills/essay-film-director/scripts/validate_workspace.py
++python $V --show-ledger workspace/<slug>        # what earlier runs used
++python $V workspace/<slug> --stage blueprint    # also: script | timeline | telemetry | leak | all
++python $V workspace/<slug> --record             # after QA passes
++```
++
++The blacklist and validator belong to you. The skills tell agents not to edit them.
++
+ ## Prerequisites
+ 
+ - **Python 3.11+**
+-- **FFmpeg** (with `ffprobe`) on `PATH` — used for mixing, muxing, and QA loudness checks
+-- **Cairo** system libraries for `pycairo` (e.g. `libcairo2-dev pkg-config` on Debian/Ubuntu, `cairo` via Homebrew on macOS)
++- **FFmpeg** (with `ffprobe`) on `PATH`, used for mixing, muxing, and QA loudness checks
++- **Cairo** system libraries for `pycairo` (optional; Pillow works standalone) (e.g. `libcairo2-dev pkg-config` on Debian/Ubuntu, `cairo` via Homebrew on macOS)
+ - A **TTS engine** for narration (optional). Supports Kokoro, Piper, ElevenLabs, OpenAI TTS, user-supplied stems, or score-only silent visual essays.
++- A **web search/fetch tool** for your agent (strongly recommended). Without one, research is `from_memory` and every footnote is `unchecked`.
+ - **Fonts** (optional): JetBrains Mono, IBM Plex Mono, Space Grotesk, Inter, Cormorant Garamond. Falls back cleanly to DejaVu fonts.
+ 
+ ### Install system dependencies
+@@ -57,7 +82,7 @@ pip install -r requirements.txt
+ 
+ ## Installation
+ 
+-Copy or symlink `.agents/skills/*` into your agent's skills directory:
++Copy or symlink `.agents/skills/*` into your agent's skills directory. Keep the skills side by side: they call each other's scripts by relative path.
+ 
+ ```bash
+ # Generic / OpenCode (~/.agents/skills/)
+@@ -69,18 +94,39 @@ mkdir -p ~/.claude/skills
+ ln -s "$PWD/.agents/skills/"* ~/.claude/skills/
+ ```
+ 
++**Upgrading:** `infinite-essay-director` was renamed `essay-film-director` (the old name primed agents toward infinity themes). Remove the stale link first, or both will trigger:
++
++```bash
++rm -f ~/.agents/skills/infinite-essay-director ~/.claude/skills/infinite-essay-director
++```
++
+ ## Usage
+ 
+-Ask your agent for any subject:
++Ask your agent for any subject. Do not name a reference film in the prompt; the style is built in, and naming one invites the agent to import its content.
+ 
+-> Create a 4-minute Telemetry-Noir procedural audiovisual essay explaining why phantom traffic jams form on highways.
++> Create a 4-minute procedural audiovisual essay explaining how a neighborhood bakery decides what to bake each morning.
+ 
+-> Create a 5-minute procedural documentary essay on how coral reefs bleach under thermal stress, in draft mode first.
++> Create a 5-minute procedural documentary essay on how container shipping schedules are set, in draft mode first.
+ 
+-> Create a 3-minute silent visual essay on how CRISPR-Cas9 locates and edits target DNA sequences.
++> Create a 3-minute silent visual essay on how a river changes its course.
+ 
+ For rapid iteration, request **draft mode** (`1280×720 @ 30 fps`); for delivery, **final mode** (`1920×1080 @ 60 fps`, or 4K on request).
+ 
++## Tests
++
++```bash
++python3 tests/run_tests.py
++```
++
++Runs a complete worked example (`tests/fixtures/clean`, a short essay on a non-mathematical topic) through every validator stage, then re-introduces each known failure mode (a previous film's content leaking into an unrelated topic, memory-sourced "verified" footnotes, retired audio cues, repeated runs, broken timelines, non-ASCII text) and checks the right check fires. These tests cover the validator and the contracts between skills. They do not render video.
++
++## If essays still feel similar
++
++1. `python $V --show-ledger workspace/<slug>`: compare archetype, key and palette across recent runs.
++2. Check `research_mode`. `from_memory` leans on the model's priors, which is where repeated references come from. Give the agent a search tool or your own sources.
++3. Open the blueprint's `obvious_set`. If it is short or vague, the validator has little to match. Ask for 6-12 short terms.
++4. Add repeat offenders to `references/canon_blacklist.json`.
++
+ ## Visual & Audio Inspiration
+ 
+-The Telemetry-Noir presentation style (minimal dark canvas, warm focal highlights, 4-corner live HUD, and code-computed audiovisual coupling) takes aesthetic inspiration from **[Ryan Allen's film](https://youtu.be/M_cSeqG8PEk)**, generalized here into a topic-agnostic production pipeline.
++The Telemetry-Noir presentation style (minimal dark canvas, warm focal highlights, 4-corner live HUD, and code-computed audiovisual coupling) takes aesthetic inspiration from **[Ryan Allen's film](https://youtu.be/M_cSeqG8PEk)**, generalized here into a topic-agnostic production pipeline whose content layer is deliberately not derived from it.
+diff --git a/tests/fixtures/clean/01_blueprint.json b/tests/fixtures/clean/01_blueprint.json
+new file mode 100644
+index 0000000..c9e06c4
+--- /dev/null
++++ b/tests/fixtures/clean/01_blueprint.json
+@@ -0,0 +1,214 @@
++{
++  "title": "TWELVE HOURS, TWENTY-FIVE MINUTES",
++  "subtitle": "the arithmetic of a tide",
++  "topic": "tidal power",
++  "slug": "tidal-power",
++  "mode": "narrated",
++  "target_duration_sec": 93,
++  "research_mode": "from_memory",
++  "sources": [],
++  "topic_native_terms": [
++    "tidal range",
++    "tidal barrage",
++    "sluice",
++    "slack water",
++    "spring tide",
++    "neap tide"
++  ],
++  "obvious_set": [
++    "clean energy future",
++    "moon pulls the ocean",
++    "untapped ocean power",
++    "Hoover Dam",
++    "waves crashing",
++    "glowing ocean",
++    "water droplet",
++    "single sine wave"
++  ],
++  "obvious_retained": [],
++  "archetype_candidates": [
++    {
++      "archetype": "anatomy",
++      "one_line": "Dissect one barrage cycle: container, converter, array, ledger."
++    },
++    {
++      "archetype": "stress_test",
++      "one_line": "Raise the load on one turbine until the physics says stop."
++    },
++    {
++      "archetype": "ledger_timeline",
++      "one_line": "Follow every tidal scheme since the first plant as a running tally."
++    }
++  ],
++  "narrative_archetype": "anatomy",
++  "closing_type": "tally",
++  "core_question": "How much of a tide can you afford to keep?",
++  "refrain": "slack water",
++  "domain_mechanisms": [
++    {
++      "id": "mech1",
++      "name": "Tide gauge record",
++      "role": "establish the scale and rhythm of the resource",
++      "fidelity": "real_data",
++      "model": "Plot observed hourly water level from a public tide-gauge API as luminous ribbons; compute a rolling 24 h max-min as the live range.",
++      "data_url": "https://api.tidesandcurrents.noaa.gov/api/prod/datagetter",
++      "source_ids": [],
++      "telemetry_metrics": [
++        {
++          "label": "LEVEL",
++          "unit": "m",
++          "range": [
++            0,
++            6
++          ]
++        },
++        {
++          "label": "RANGE_24H",
++          "unit": "m",
++          "range": [
++            0,
++            6
++          ]
++        }
++      ]
++    },
++    {
++      "id": "mech2",
++      "name": "Barrage basin cycle",
++      "role": "show how a closed gate turns a tide into stored head",
++      "fidelity": "real_model",
++      "model": "A_b dh/dt = Cd*A_s*sqrt(2g|h_sea-h|)*sign(h_sea-h) with the gate open, dh/dt = 0 with the gate closed; sea level from two tidal constituents.",
++      "source_ids": [],
++      "telemetry_metrics": [
++        {
++          "label": "HEAD",
++          "unit": "m",
++          "range": [
++            0,
++            12
++          ]
++        },
++        {
++          "label": "BASIN",
++          "unit": "m",
++          "range": [
++            0,
++            12
++          ]
++        },
++        {
++          "label": "STORED",
++          "unit": "MWh",
++          "range": [
++            0,
++            500
++          ]
++        }
++      ]
++    },
++    {
++      "id": "mech3",
++      "name": "Actuator disc sweep",
++      "role": "show why a turbine cannot take all of a stream's power",
++      "fidelity": "real_model",
++      "model": "Sweep induction factor a from 0 to 0.5; Cp = 4a(1-a)^2; wake speed ratio = 1-2a; mark the maximum at a = 1/3.",
++      "source_ids": [],
++      "telemetry_metrics": [
++        {
++          "label": "CP",
++          "unit": "",
++          "range": [
++            0,
++            0.6
++          ]
++        },
++        {
++          "label": "WAKE_RATIO",
++          "unit": "",
++          "range": [
++            0,
++            1
++          ]
++        },
++        {
++          "label": "POWER",
++          "unit": "kW/m^2",
++          "range": [
++            0,
++            40
++          ]
++        }
++      ]
++    },
++    {
++      "id": "mech4",
++      "name": "Turbine row in a channel",
++      "role": "show how turbines starve each other",
++      "fidelity": "schematic",
++      "model": "Advect particles through a 2D channel; each turbine imposes a linearly expanding downstream velocity deficit; report array efficiency versus spacing.",
++      "source_ids": [],
++      "telemetry_metrics": [
++        {
++          "label": "SPACING",
++          "unit": "D",
++          "range": [
++            2,
++            12
++          ]
++        },
++        {
++          "label": "ARRAY_EFF",
++          "unit": "%",
++          "range": [
++            40,
++            100
++          ]
++        }
++      ]
++    },
++    {
++      "id": "mech5",
++      "name": "Cycle energy ledger",
++      "role": "add up what survives from sea to grid",
++      "fidelity": "schematic",
++      "model": "Run one tide cycle through the basin and disc models, subtract sluice, turbine and grid losses stage by stage; loss fractions are illustrative round numbers.",
++      "source_ids": [],
++      "telemetry_metrics": [
++        {
++          "label": "IN",
++          "unit": "MWh",
++          "range": [
++            0,
++            500
++          ]
++        },
++        {
++          "label": "OUT",
++          "unit": "MWh",
++          "range": [
++            0,
++            500
++          ]
++        }
++      ]
++    }
++  ],
++  "visual_language": {
++    "primary_accent": "#4FA3FF",
++    "secondary_accent": "#F2B25C",
++    "preferred_visual_families": [
++      "time_series_spectral",
++      "spatial_schematic",
++      "continuous_field",
++      "agent_swarm",
++      "flow_ledger"
++    ]
++  },
++  "sonic_palette": {
++    "mood": "patient",
++    "root_note": "E2",
++    "scale_mode": "aeolian",
++    "timbre_family": "bowed_string",
++    "base_bpm": 60
++  }
++}
+\ No newline at end of file
+diff --git a/tests/fixtures/clean/02_script.json b/tests/fixtures/clean/02_script.json
+new file mode 100644
+index 0000000..0f6f082
+--- /dev/null
++++ b/tests/fixtures/clean/02_script.json
+@@ -0,0 +1,402 @@
++{
++  "acts": [
++    {
++      "act_id": "act_0",
++      "hud_chapter_label": "01 : THE RANGE",
++      "mood": "patient",
++      "chord_root": "E2",
++      "beats": [
++        {
++          "beat_id": "act_0_beat_01",
++          "mechanism_id": "mech1",
++          "visual_model": "time_series_spectral",
++          "headline": "Twice a day",
++          "subheadline": "",
++          "visual_directive": "A real tide-gauge record scrolls as luminous ribbons; a waterline marker climbs and falls with it while the HUD level readout ticks.",
++          "telemetry_metrics": [
++            "LEVEL",
++            "RANGE_24H"
++          ],
++          "vo_text": "Twice a day, the sea climbs a wall.",
++          "lead_in_sec": 1.6,
++          "hold_after_sec": 1.0,
++          "footnote": "Principal lunar semidiurnal tide: period about 12.42 hours — unchecked",
++          "epistemic_tag": "unchecked",
++          "source_ids": [],
++          "transition_in": "fade_from_black",
++          "audio_cue": "calm_entry"
++        },
++        {
++          "beat_id": "act_0_beat_02",
++          "mechanism_id": "mech1",
++          "visual_model": "time_series_spectral",
++          "headline": "Sixteen metres",
++          "subheadline": "",
++          "visual_directive": "The ribbons stretch vertically to a scale bar labelled in metres; the live 24-hour range readout climbs towards its maximum.",
++          "telemetry_metrics": [
++            "LEVEL",
++            "RANGE_24H"
++          ],
++          "vo_text": "Sixteen metres, in the Bay of Fundy.",
++          "lead_in_sec": 1.2,
++          "hold_after_sec": 1.2,
++          "footnote": "Tidal range up to about 16 m, Bay of Fundy — unchecked",
++          "epistemic_tag": "unchecked",
++          "source_ids": [],
++          "transition_in": "time_scrub",
++          "audio_cue": "swell_peak"
++        },
++        {
++          "beat_id": "act_0_beat_03",
++          "mechanism_id": "mech1",
++          "visual_model": "time_series_spectral",
++          "headline": "Spring, then neap",
++          "subheadline": "",
++          "visual_directive": "Ribbon amplitude swells and shrinks over a fortnight of record; the envelope of highs and lows is traced as two thin lines.",
++          "telemetry_metrics": [
++            "RANGE_24H"
++          ],
++          "vo_text": "Spring, then neap.",
++          "lead_in_sec": 1.0,
++          "hold_after_sec": 2.0,
++          "footnote": "Spring-neap cycle repeats about every 14.8 days — unchecked",
++          "epistemic_tag": "unchecked",
++          "source_ids": [],
++          "transition_in": "match_cut",
++          "audio_cue": "quiet_breath"
++        }
++      ]
++    },
++    {
++      "act_id": "act_1",
++      "hud_chapter_label": "02 : THE BASIN",
++      "mood": "deliberate",
++      "chord_root": "E2",
++      "beats": [
++        {
++          "beat_id": "act_1_beat_01",
++          "mechanism_id": "mech2",
++          "visual_model": "spatial_schematic",
++          "headline": "Close the gate",
++          "subheadline": "",
++          "visual_directive": "Cross-section: a sluice gate drops; the basin level freezes while the sea outside begins to fall.",
++          "telemetry_metrics": [
++            "HEAD",
++            "BASIN"
++          ],
++          "vo_text": "Close a gate at high water.",
++          "lead_in_sec": 1.4,
++          "hold_after_sec": 0.6,
++          "footnote": "",
++          "epistemic_tag": "",
++          "source_ids": [],
++          "transition_in": "camera_pan",
++          "audio_cue": "state_shift"
++        },
++        {
++          "beat_id": "act_1_beat_02",
++          "mechanism_id": "mech2",
++          "visual_model": "spatial_schematic",
++          "headline": "Slack water",
++          "subheadline": "",
++          "visual_directive": "The sea level outside keeps falling in silence; a hairline marks the growing level difference.",
++          "telemetry_metrics": [
++            "HEAD"
++          ],
++          "vo_text": "Slack water.",
++          "lead_in_sec": 0.8,
++          "hold_after_sec": 2.2,
++          "footnote": "",
++          "epistemic_tag": "",
++          "source_ids": [],
++          "transition_in": "match_cut",
++          "audio_cue": "quiet_breath"
++        },
++        {
++          "beat_id": "act_1_beat_03",
++          "mechanism_id": "mech2",
++          "visual_model": "spatial_schematic",
++          "headline": "Head builds",
++          "subheadline": "",
++          "visual_directive": "Two level lines diverge; the gap between them is shaded and its height printed in the HUD.",
++          "telemetry_metrics": [
++            "HEAD",
++            "BASIN"
++          ],
++          "vo_text": "The sea drops. The basin keeps its height.",
++          "lead_in_sec": 1.2,
++          "hold_after_sec": 0.8,
++          "footnote": "",
++          "epistemic_tag": "",
++          "source_ids": [],
++          "transition_in": "match_cut",
++          "audio_cue": "tension_rise",
++          "computed_by_simulation": true
++        },
++        {
++          "beat_id": "act_1_beat_04",
++          "mechanism_id": "mech2",
++          "visual_model": "spatial_schematic",
++          "headline": "Open the sluice",
++          "subheadline": "",
++          "visual_directive": "The gate lifts; water accelerates through it and the stored-energy counter falls as the basin drains.",
++          "telemetry_metrics": [
++            "BASIN",
++            "STORED"
++          ],
++          "vo_text": "Open the sluice. The head becomes power.",
++          "lead_in_sec": 1.2,
++          "hold_after_sec": 1.0,
++          "footnote": "Energy per fill about half of density times g times area times range squared — unchecked",
++          "epistemic_tag": "unchecked",
++          "source_ids": [],
++          "transition_in": "match_cut",
++          "audio_cue": "burst",
++          "computed_by_simulation": true
++        }
++      ]
++    },
++    {
++      "act_id": "act_2",
++      "hud_chapter_label": "03 : THE DISC",
++      "mood": "tense",
++      "chord_root": "G2",
++      "beats": [
++        {
++          "beat_id": "act_2_beat_01",
++          "mechanism_id": "mech3",
++          "visual_model": "continuous_field",
++          "headline": "One limit",
++          "subheadline": "",
++          "visual_directive": "Streamlines pass through a disc; the flow slows behind it as the induction factor sweeps upward.",
++          "telemetry_metrics": [
++            "CP",
++            "WAKE_RATIO"
++          ],
++          "vo_text": "A turbine cannot take it all.",
++          "lead_in_sec": 1.4,
++          "hold_after_sec": 0.8,
++          "footnote": "Betz limit: at most 16/27 of stream power — unchecked",
++          "epistemic_tag": "unchecked",
++          "source_ids": [],
++          "transition_in": "zoom_focus",
++          "audio_cue": "tension_rise"
++        },
++        {
++          "beat_id": "act_2_beat_02",
++          "mechanism_id": "mech3",
++          "visual_model": "continuous_field",
++          "headline": "Never more",
++          "subheadline": "",
++          "visual_directive": "The power coefficient curve peaks and a hairline marks the maximum.",
++          "telemetry_metrics": [
++            "CP"
++          ],
++          "vo_text": "Never more.",
++          "lead_in_sec": 0.8,
++          "hold_after_sec": 2.4,
++          "footnote": "",
++          "epistemic_tag": "",
++          "source_ids": [],
++          "transition_in": "match_cut",
++          "audio_cue": "converge",
++          "computed_by_simulation": true
++        },
++        {
++          "beat_id": "act_2_beat_03",
++          "mechanism_id": "mech3",
++          "visual_model": "continuous_field",
++          "headline": "Cubed",
++          "subheadline": "",
++          "visual_directive": "A second, faster stream is drawn beside the first; the power readouts differ by a factor the HUD prints.",
++          "telemetry_metrics": [
++            "POWER"
++          ],
++          "vo_text": "Double the current, and the power multiplies eightfold.",
++          "lead_in_sec": 1.2,
++          "hold_after_sec": 0.8,
++          "footnote": "Same momentum theory as wind turbines — structural analogy, not identity",
++          "epistemic_tag": "analogy",
++          "source_ids": [],
++          "transition_in": "cross_dissolve",
++          "audio_cue": "impact_drop"
++        }
++      ]
++    },
++    {
++      "act_id": "act_3",
++      "hud_chapter_label": "04 : THE ARRAY",
++      "mood": "crowded",
++      "chord_root": "G2",
++      "beats": [
++        {
++          "beat_id": "act_3_beat_01",
++          "mechanism_id": "mech4",
++          "visual_model": "agent_swarm",
++          "headline": "Shadows",
++          "subheadline": "",
++          "visual_directive": "Particles stream through a channel; a downstream turbine dims as it enters the wake of the first.",
++          "telemetry_metrics": [
++            "SPACING",
++            "ARRAY_EFF"
++          ],
++          "vo_text": "Turbines shadow their neighbours.",
++          "lead_in_sec": 1.2,
++          "hold_after_sec": 0.6,
++          "footnote": "",
++          "epistemic_tag": "",
++          "source_ids": [],
++          "transition_in": "camera_pullback",
++          "audio_cue": "diverge"
++        },
++        {
++          "beat_id": "act_3_beat_02",
++          "mechanism_id": "mech4",
++          "visual_model": "agent_swarm",
++          "headline": "Room to recover",
++          "subheadline": "",
++          "visual_directive": "Turbine spacing slides wider; the wake gap fills in and the array efficiency readout climbs.",
++          "telemetry_metrics": [
++            "SPACING",
++            "ARRAY_EFF"
++          ],
++          "vo_text": "Space them apart, and the sea recovers.",
++          "lead_in_sec": 1.4,
++          "hold_after_sec": 0.8,
++          "footnote": "Wake deficit after the Jensen model, simplified here — unchecked",
++          "epistemic_tag": "unchecked",
++          "source_ids": [],
++          "transition_in": "match_cut",
++          "audio_cue": "converge",
++          "computed_by_simulation": true
++        },
++        {
++          "beat_id": "act_3_beat_03",
++          "mechanism_id": "mech4",
++          "visual_model": "agent_swarm",
++          "headline": "Spacing is cost",
++          "subheadline": "",
++          "visual_directive": "A cable-length counter grows as the turbines spread; it ends next to the efficiency readout.",
++          "telemetry_metrics": [
++            "SPACING"
++          ],
++          "vo_text": "Spacing is cost.",
++          "lead_in_sec": 1.0,
++          "hold_after_sec": 2.0,
++          "footnote": "",
++          "epistemic_tag": "",
++          "source_ids": [],
++          "transition_in": "cross_dissolve",
++          "audio_cue": "pulse_tick"
++        }
++      ]
++    },
++    {
++      "act_id": "act_4",
++      "hud_chapter_label": "05 : THE LEDGER",
++      "mood": "settling",
++      "chord_root": "E2",
++      "beats": [
++        {
++          "beat_id": "act_4_beat_01",
++          "mechanism_id": "mech5",
++          "visual_model": "flow_ledger",
++          "headline": "What survives",
++          "subheadline": "",
++          "visual_directive": "A single band of energy enters from the left carrying the cycle's stored total.",
++          "telemetry_metrics": [
++            "IN"
++          ],
++          "vo_text": "Count what survives.",
++          "lead_in_sec": 1.0,
++          "hold_after_sec": 1.8,
++          "footnote": "",
++          "epistemic_tag": "",
++          "source_ids": [],
++          "transition_in": "cross_dissolve",
++          "audio_cue": "calm_entry"
++        },
++        {
++          "beat_id": "act_4_beat_02",
++          "mechanism_id": "mech5",
++          "visual_model": "flow_ledger",
++          "headline": "Three losses",
++          "subheadline": "",
++          "visual_directive": "The band narrows in three steps; each loss peels away as a thin labelled branch.",
++          "telemetry_metrics": [
++            "IN",
++            "OUT"
++          ],
++          "vo_text": "The sea gives. The gate, the turbine, the grid all take a share.",
++          "lead_in_sec": 1.2,
++          "hold_after_sec": 0.8,
++          "footnote": "",
++          "epistemic_tag": "",
++          "source_ids": [],
++          "transition_in": "match_cut",
++          "audio_cue": "pulse_tick",
++          "computed_by_simulation": true
++        },
++        {
++          "beat_id": "act_4_beat_03",
++          "mechanism_id": "mech5",
++          "visual_model": "flow_ledger",
++          "headline": "Years in service",
++          "subheadline": "",
++          "visual_directive": "The remaining band is labelled with the plant's rated capacity and its years in service.",
++          "telemetry_metrics": [
++            "OUT"
++          ],
++          "vo_text": "La Rance has run since 1966.",
++          "lead_in_sec": 1.2,
++          "hold_after_sec": 0.8,
++          "footnote": "La Rance tidal barrage: in service since 1966, rated 240 MW — unchecked",
++          "epistemic_tag": "unchecked",
++          "source_ids": [],
++          "transition_in": "match_cut",
++          "audio_cue": "swell_peak"
++        },
++        {
++          "beat_id": "act_4_beat_04",
++          "mechanism_id": "mech5",
++          "visual_model": "flow_ledger",
++          "headline": "The unbuilt",
++          "subheadline": "",
++          "visual_directive": "A second, ghosted band appears beside the first and does not reach the grid.",
++          "telemetry_metrics": [
++            "IN",
++            "OUT"
++          ],
++          "vo_text": "Swansea's lagoon was never built.",
++          "lead_in_sec": 1.0,
++          "hold_after_sec": 1.0,
++          "footnote": "UK government declined support for the Swansea Bay lagoon in 2018 — unchecked",
++          "epistemic_tag": "unchecked",
++          "source_ids": [],
++          "transition_in": "match_cut",
++          "audio_cue": "diverge"
++        },
++        {
++          "beat_id": "act_4_beat_05",
++          "mechanism_id": "mech5",
++          "visual_model": "flow_ledger",
++          "headline": "Still argued",
++          "subheadline": "",
++          "visual_directive": "Both bands fade to thin outlines; the ledger total is left standing with its last line blank.",
++          "telemetry_metrics": [
++            "IN",
++            "OUT"
++          ],
++          "vo_text": "Whether an estuary should pay for it is still argued.",
++          "lead_in_sec": 1.4,
++          "hold_after_sec": 2.6,
++          "footnote": "Ecological cost of closing an estuary with a barrage — still an open question",
++          "epistemic_tag": "open_question",
++          "source_ids": [],
++          "transition_in": "cross_dissolve",
++          "audio_cue": "quiet_breath"
++        }
++      ]
++    }
++  ]
++}
+\ No newline at end of file
+diff --git a/tests/run_tests.py b/tests/run_tests.py
+new file mode 100644
+index 0000000..06b88f4
+--- /dev/null
++++ b/tests/run_tests.py
+@@ -0,0 +1,354 @@
++#!/usr/bin/env python3
++"""Regression tests for validate_workspace.py.
++
++A valid worked example (tests/fixtures/clean) must pass every stage. Every other test
++re-introduces one failure mode and checks that the right check fires:
++  * the original failure (a previous film's content leaking into an unrelated topic),
++  * the weaknesses found in review of both earlier versions (format-only validation,
++    schema defaults, memory-sourced "verified" footnotes, event-vocabulary mismatch,
++    ASCII-only text handling, timeline metadata gaps).
++
++    python3 tests/run_tests.py
++"""
++import json
++import shutil
++import subprocess
++import sys
++import tempfile
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parent.parent
++VALIDATOR = ROOT / ".agents/skills/essay-film-director/scripts/validate_workspace.py"
++FIXTURE = ROOT / "tests/fixtures/clean"
++FPS = 10
++results = []
++
++
++def run(*args):
++    p = subprocess.run([sys.executable, str(VALIDATOR), *map(str, args)], capture_output=True, text=True)
++    return p.returncode, p.stdout + p.stderr
++
++
++def check(name, cond, detail=""):
++    results.append((name, bool(cond)))
++    print(f"  {'ok  ' if cond else 'FAIL'} {name}" + (f"\n       {detail}" if not cond else ""))
++
++
++def build_timeline(bp, sc, fps=FPS):
++    mech = {m["id"]: m for m in bp["domain_mechanisms"]}
++    beats, acts, cur = [], [], 0
++    for act in sc["acts"]:
++        start = cur
++        for b in act["beats"]:
++            vo = b["vo_text"].strip()
++            est = max(1.5, len(vo.split()) / 2.3) if vo else 0.0
++            sf = cur
++            vsf = sf + round(b["lead_in_sec"] * fps)
++            vef = vsf + round(est * fps)
++            ef = vef + round(b["hold_after_sec"] * fps)
++            fid = mech[b["mechanism_id"]]["fidelity"]
++            beats.append({"beat_id": b["beat_id"], "act_id": act["act_id"], "mechanism_id": b["mechanism_id"],
++                          "visual_model": b["visual_model"], "audio_cue": b["audio_cue"],
++                          "fidelity_badge": {"schematic": "SCHEMATIC", "illustrative": "ILLUSTRATIVE"}.get(fid, ""),
++                          "lead_in_sec": b["lead_in_sec"], "hold_after_sec": b["hold_after_sec"],
++                          "telemetry_metrics": b["telemetry_metrics"], "transition_in": b["transition_in"],
++                          "start_frame": sf, "vo_start_frame": vsf, "vo_end_frame": vef, "end_frame": ef})
++            cur = ef
++        acts.append({"act_id": act["act_id"], "start_frame": start, "end_frame": cur})
++    return {"title": bp["title"], "mode": bp["mode"], "seed": 12345, "fps": fps, "width": 1280, "height": 720,
++            "total_frames": cur, "sonic_palette": bp["sonic_palette"], "visual_language": bp["visual_language"],
++            "closing_type": bp["closing_type"], "acts": acts, "beats": beats}
++
++
++def build_telemetry(tl):
++    rows = []
++    starts = {b["start_frame"]: b for b in tl["beats"]}
++    cur = None
++    for i in range(tl["total_frames"]):
++        cur = starts.get(i, cur)
++        span = max(1, cur["end_frame"] - cur["start_frame"])
++        rows.append({"frame": i, "t": i / tl["fps"], "act_id": cur["act_id"], "beat_id": cur["beat_id"],
++                     "beat_progress": min(1.0, (i - cur["start_frame"]) / span), "energy": 0.5, "density": 0.5,
++                     "pitch_hint": 0.5, "centroid_x": 0.0, "events": [],
++                     "audio_cues": [cur["audio_cue"]] if i == cur["start_frame"] else []})
++    return rows
++
++
++class Work:
++    def __init__(self, with_timeline=False):
++        self.dir = Path(tempfile.mkdtemp(prefix="essay_"))
++        self.root = self.dir / "workspace" / "tidal-power"
++        self.root.mkdir(parents=True)
++        for f in FIXTURE.glob("*.json"):
++            shutil.copy(f, self.root / f.name)
++        self.ledger = self.dir / "workspace" / "_ledger.jsonl"
++        if with_timeline:
++            self.write_timeline()
++
++    def load(self, name): return json.loads((self.root / name).read_text(encoding="utf-8"))
++
++    def save(self, name, data): (self.root / name).write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
++
++    def write_timeline(self):
++        tl = build_timeline(self.load("01_blueprint.json"), self.load("02_script.json"))
++        self.save("03_timeline.json", tl)
++        rows = build_telemetry(tl)
++        (self.root / "04_telemetry.jsonl").write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
++
++    def gate(self, stage="all", *extra): return run(self.root, "--stage", stage, "--ledger", self.ledger, *extra)
++
++
++def expect_fail(name, w, stage, needle, *extra):
++    code, out = w.gate(stage, *extra)
++    check(name, code == 1 and needle in out, f"exit={code}\n{out}")
++
++
++def mutate(w, fname, fn):
++    d = w.load(fname); fn(d); w.save(fname, d)
++
++
++RETRIEVED_SOURCES = [{"id": f"s{i}", "title": f"Test source {i}", "publisher": f"Publisher {i % 2}",
++                      "url": f"https://example.org/{i}", "retrieved": True, "evidence": "test evidence line"} for i in (1, 2, 3)]
++
++print("clean fixture")
++w = Work(with_timeline=True)
++for st in ("blueprint", "script", "timeline", "telemetry"):
++    code, out = w.gate(st)
++    check(f"the worked example passes the {st} stage", code == 0, out)
++code, out = w.gate("all")
++check("the worked example passes --stage all", code == 0, out)
++
++print("\nthe ORIGINAL failure: a previous film's content in an unrelated topic")
++w = Work()
++def contaminate(sc):
++    sc["acts"][0]["beats"][0]["vo_text"] = "A point in a void. Zoom into the Mandelbrot boundary."
++    sc["acts"][0]["beats"][1]["vo_text"] = "Again."
++mutate(w, "02_script.json", contaminate)
++code, out = w.gate("script")
++check("a script made of the old film's content is rejected (the old validator printed OK)",
++      code == 1 and "Mandelbrot" in out and "banned default pivot line" in out, out)
++
++w = Work(); mutate(w, "01_blueprint.json", lambda b: b.update(refrain="again."))
++expect_fail("refrain 'again.' is rejected", w, "blueprint", "banned default")
++
++w = Work(); mutate(w, "02_script.json", lambda s: s["acts"][3].update(hud_chapter_label="04 : THE MIRROR"))
++expect_fail("original chapter labels are rejected", w, "script", "leftover default")
++
++w = Work(); mutate(w, "02_script.json", lambda s: s["acts"][0]["beats"][0].update(audio_cue="calm_drop"))
++expect_fail("the retired 'calm_drop' cue is rejected", w, "script", "invalid audio_cue")
++
++w = Work(); mutate(w, "01_blueprint.json", lambda b: b["sonic_palette"].update(root_note="D2", scale_mode="dorian"))
++expect_fail("the first run cannot reuse the original film's key and mode", w, "blueprint", "matches the previous run")
++
++print("\nwaivers: legitimate use vs smuggling")
++w = Work()
++def topic_mandelbrot(b):
++    b["topic"] = "the Mandelbrot set"
++    b["domain_mechanisms"][0]["role"] += " near the Mandelbrot boundary"
++mutate(w, "01_blueprint.json", topic_mandelbrot)
++code, out = w.gate("blueprint")
++check("a topic literally about the Mandelbrot set may mention it", code == 0 and "Mandelbrot" not in out, out)
++
++w = Work(); mutate(w, "01_blueprint.json", lambda b: b["topic_native_terms"].append("Mandelbrot"))
++expect_fail("declaring a blacklisted term 'native' without retrieved evidence is rejected", w, "blueprint", "Native terms must come from your research")
++
++w = Work()
++def native_with_evidence(b):
++    b.update(research_mode="retrieved", sources=[dict(s) for s in RETRIEVED_SOURCES])
++    b["sources"][0]["evidence"] = "describes a Fibonacci spacing used in the studied structure"
++    b["topic_native_terms"].append("Fibonacci spacing")
++    b["domain_mechanisms"][1]["role"] += " using Fibonacci spacing"
++    for m in b["domain_mechanisms"]:
++        if m["fidelity"] in ("real_model", "real_data"):
++            m["source_ids"] = ["s1"]
++mutate(w, "01_blueprint.json", native_with_evidence)
++mutate(w, "02_script.json", lambda s: [b.update(epistemic_tag="unchecked") for a in s["acts"] for b in a["beats"] if b["footnote"]])
++code, out = w.gate("blueprint")
++check("a native term supported by a retrieved source's evidence is allowed", code == 0 and "Fibonacci" not in out, out)
++
++print("\nresearch honesty")
++w = Work(); mutate(w, "02_script.json", lambda s: s["acts"][0]["beats"][0].update(
++    footnote="Principal lunar semidiurnal tide: period about 12.42 hours", epistemic_tag="verified"))
++expect_fail("'verified' from memory is rejected", w, "script", "'verified' requires source_ids pointing at a retrieved source")
++
++w = Work(); mutate(w, "01_blueprint.json", lambda b: b.update(research_mode="retrieved", sources=[dict(RETRIEVED_SOURCES[0])]))
++expect_fail("'retrieved' mode needs real sources", w, "blueprint", "needs >=3 sources")
++
++w = Work(); mutate(w, "01_blueprint.json", lambda b: b.update(
++    research_mode="retrieved", sources=[{**s, "url": None} for s in RETRIEVED_SOURCES]))
++expect_fail("sources without a real url cannot be listed as retrieved", w, "blueprint", "Never list a source you did not open")
++
++w = Work(); mutate(w, "02_script.json", lambda s: s["acts"][0]["beats"][0].update(
++    footnote="Principal lunar semidiurnal tide: period about 12.42 hours", epistemic_tag="unchecked"))
++expect_fail("a tagged footnote must carry its suffix", w, "script", "must end with")
++
++w = Work(); mutate(w, "02_script.json", lambda s: s["acts"][1]["beats"][0].update(footnote="", epistemic_tag="verified"))
++code, out = w.gate("script")
++check("a tag on an empty footnote no longer errors (bug in the previous validator)", code == 0 and "epistemic_tag" not in out, out)
++
++print("\nfidelity and contract")
++w = Work(); mutate(w, "02_script.json", lambda s: s["acts"][0]["beats"][0].update(mechanism_id="mech99"))
++expect_fail("a beat must reference a real mechanism", w, "script", "mech99")
++
++w = Work(); mutate(w, "02_script.json", lambda s: s["acts"][0]["beats"][0].update(telemetry_metrics=["CONGESTION"]))
++expect_fail("HUD metrics must come from the mechanism's own model", w, "script", "CONGESTION")
++
++w = Work()
++def mostly_illustrative(b):
++    for m in b["domain_mechanisms"][2:]:
++        m["fidelity"] = "illustrative"
++mutate(w, "01_blueprint.json", mostly_illustrative)
++expect_fail("too many purely illustrative mechanisms are rejected", w, "blueprint", "purely illustrative")
++
++w = Work(); mutate(w, "01_blueprint.json", lambda b: b["domain_mechanisms"][0].pop("data_url"))
++expect_fail("real_data needs a downloadable data_url", w, "blueprint", "data_url")
++
++w = Work()
++def silent(b): b["mode"] = "silent_visual"
++mutate(w, "01_blueprint.json", silent)
++expect_fail("silent mode requires viewer headlines and empty VO", w, "script", "silent_visual mode requires")
++
++print("\nobvious-set elimination")
++w = Work(); mutate(w, "02_script.json", lambda s: s["acts"][0]["beats"][0].update(
++    visual_directive="Waves crashing on the shore while the readout ticks upward."))
++expect_fail("a script that uses the blueprint's own listed clichés is rejected", w, "script", "waves crashing")
++
++print("\ncross-run ledger")
++w = Work()
++code, out = run(w.root, "--record", "--ledger", w.ledger)
++check("a run can be recorded", code == 0 and w.ledger.exists(), out)
++code, out = w.gate("blueprint")
++check("re-validating the same slug ignores its own ledger entry", code == 0, out)
++
++mutate(w, "01_blueprint.json", lambda b: b.update(slug="second-run"))
++expect_fail("a second run with the same archetype, key, refrain and palette is rejected", w, "blueprint", "novelty")
++
++def different(b):
++    b.update(slug="second-run", narrative_archetype="relay_journey", refrain="last mile",
++             archetype_candidates=[{"archetype": "relay_journey", "one_line": "Follow one parcel from depot to door."},
++                                   {"archetype": "census", "one_line": "One parcel, then ten, then a million."},
++                                   {"archetype": "stress_test", "one_line": "Raise volume until the hub breaks."}],
++             closing_type="fade_out")
++    b["sonic_palette"].update(root_note="A2", scale_mode="dorian", timbre_family="glass_harmonic")
++    b["visual_language"].update(primary_accent="#B689FF", secondary_accent="#7CE38B")
++mutate(w, "01_blueprint.json", different)
++code, out = w.gate("blueprint")
++check("a genuinely different second essay is accepted (the ledger is not over-strict)", code == 0, out)
++w3 = Work()
++run(w3.root, "--record", "--ledger", w3.ledger)
++mutate(w3, "01_blueprint.json", lambda b: b.update(slug="series-part-two"))
++code_strict, _ = w3.gate("blueprint")
++code_series, out = w3.gate("blueprint", "--no-novelty")
++check("--no-novelty lets a user make a deliberate series (same look, repeat run)",
++      code_strict == 1 and code_series == 0, out)
++
++print("\nrobustness the earlier versions lacked")
++w = Work()
++def turkish(sc):
++    sc["acts"][0]["hud_chapter_label"] = "01 : ŞEBEKE İSTASYONU"
++    sc["acts"][0]["beats"][0]["vo_text"] = "Şehrin ışıkları gece yarısı sönüyor çünkü şebeke yükü aşıyor."
++    sc["acts"][0]["beats"][0]["lead_in_sec"] = 1.2
++mutate(w, "02_script.json", turkish)
++code, out = w.gate("script")
++check("non-ASCII labels and narration are handled (v2 gates rejected these)", "hud_chapter_label" not in out and "words" not in out, out)
++
++w = Work(with_timeline=True)
++def break_timeline(tl):
++    tl["beats"][2]["start_frame"] += 3
++mutate(w, "03_timeline.json", break_timeline)
++expect_fail("timeline frame contiguity is enforced", w, "timeline", "start_frame")
++
++w = Work(with_timeline=True)
++mutate(w, "03_timeline.json", lambda tl: tl["beats"][0].pop("lead_in_sec"))
++expect_fail("the timeline must preserve downstream metadata (lead_in_sec etc.)", w, "timeline", "preserved key")
++
++w = Work(with_timeline=True)
++rows = [json.loads(l) for l in (w.root / "04_telemetry.jsonl").read_text().splitlines()]
++rows[3]["events"] = ["calm_drop"]
++(w.root / "04_telemetry.jsonl").write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
++expect_fail("an event the sonifier cannot play is rejected", w, "telemetry", "unknown cue 'calm_drop'")
++
++w = Work(with_timeline=True)
++rows = [json.loads(l) for l in (w.root / "04_telemetry.jsonl").read_text().splitlines()]
++for r in rows[:50]:
++    r["energy"] = 7
++(w.root / "04_telemetry.jsonl").write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
++code, out = w.gate("telemetry")
++check("telemetry errors are capped instead of flooding the output", code == 1 and out.count("energy=7") <= 5, out[:400])
++
++print("\nleak scan of generated code")
++w = Work()
++(w.root / "render_frames.py").write_text("# draws the tidal basin\nimport numpy as np\n", encoding="utf-8")
++code, out = w.gate("leak")
++check("clean generated code passes the leak scan", code == 0, out)
++(w.root / "render_frames.py").write_text("def stereographic_lift(x):\n    return x  # Mandelbrot zoom\n", encoding="utf-8")
++code, out = w.gate("leak")
++check("generated code carrying leftovers fails the leak scan", code == 1 and "stereographic_lift" in out and "Mandelbrot" in out, out)
++
++print("\nmalformed input never crashes the validator (smaller models leave placeholders and wrong types)")
++def _set(path_fn):
++    def f(d): path_fn(d)
++    return f
++malformed = [
++    ("a <placeholder> left in lead_in_sec", "02_script.json", lambda s: s["acts"][0]["beats"][0].update(lead_in_sec="<0.8-2.0>"), "lead_in_sec must be a number"),
++    ("a <placeholder> left in target_duration_sec", "01_blueprint.json", lambda b: b.update(target_duration_sec="<number>"), "must be a number"),
++    ("telemetry_metrics given as plain strings", "01_blueprint.json", lambda b: b["domain_mechanisms"][0].update(telemetry_metrics=["A", "B"]), "numeric range"),
++    ("metric ranges left as placeholders", "01_blueprint.json", lambda b: b["domain_mechanisms"][0]["telemetry_metrics"][0].update(range=["<lo>", "<hi>"]), "numeric range"),
++    ("acts given as an object", "02_script.json", lambda s: s.update(acts={"a": 1}), "must be a list of objects"),
++    ("a beat given as a string", "02_script.json", lambda s: s["acts"][0].update(beats=["oops"]), "list of objects"),
++    ("mechanisms given as an object", "01_blueprint.json", lambda b: b.update(domain_mechanisms={"m": 1}), "must be a list"),
++    ("sources given as a string", "01_blueprint.json", lambda b: b.update(sources="none"), "must be a list"),
++    ("obvious_set given as a string (used to pass by iterating characters)", "01_blueprint.json", lambda b: b.update(obvious_set="cliches"), "must be a list"),
++    ("visual_language given as a list", "01_blueprint.json", lambda b: b.update(visual_language=[]), "must be a dict"),
++    ("base_bpm left as a placeholder", "01_blueprint.json", lambda b: b["sonic_palette"].update(base_bpm="<40-180>"), "base_bpm"),
++]
++for name, fname, fn, needle in malformed:
++    w = Work(); mutate(w, fname, fn)
++    code, out = w.gate("script")
++    check(name, code == 1 and "Traceback" not in out and needle in out, out[-300:])
++w = Work(); (w.root / "01_blueprint.json").write_text("[]", encoding="utf-8")
++code, out = w.gate("all")
++check("a blueprint that is not a JSON object is reported, not a crash", code == 1 and "Traceback" not in out, out[-300:])
++w = Work(with_timeline=True); mutate(w, "03_timeline.json", lambda tl: tl["beats"][1].update(start_frame="soon"))
++code, out = w.gate("timeline")
++check("non-integer frame numbers in the timeline are reported, not a crash", code == 1 and "Traceback" not in out, out[-300:])
++
++print("\ncontract consistency: skills vs validator (the 'calm_drop' class of bug)")
++import importlib.util
++_spec = importlib.util.spec_from_file_location("validator", VALIDATOR)
++V = importlib.util.module_from_spec(_spec); _spec.loader.exec_module(V)
++SK = ROOT / ".agents/skills"
++doc = {n: (SK / n / "SKILL.md").read_text(encoding="utf-8") for n in
++       ("essay-film-director", "essay-narrative-architect", "telemetry-scene-composer", "procedural-sonifier", "code-film-assembler")}
++
++def covered(vocab, skill):
++    return sorted(t for t in vocab if f"`{t}`" not in doc[skill])
++
++contracts = [
++    ("audio cues the script may use", V.VALID_AUDIO_CUES, ["essay-narrative-architect"]),
++    ("cues/events the sonifier must play", V.TELEMETRY_EVENTS, ["procedural-sonifier", "telemetry-scene-composer"]),
++    ("timbre families", V.VALID_TIMBRE_FAMILIES, ["essay-narrative-architect", "procedural-sonifier"]),
++    ("scale modes", V.VALID_SCALE_MODES, ["essay-narrative-architect", "procedural-sonifier"]),
++    ("visual families", V.VALID_VISUAL_MODELS, ["essay-narrative-architect", "telemetry-scene-composer"]),
++    ("transitions", V.VALID_TRANSITIONS, ["essay-narrative-architect", "telemetry-scene-composer"]),
++    ("archetypes", V.ARCHETYPES, ["essay-narrative-architect"]),
++    ("closing types", V.CLOSING_TYPES, ["essay-narrative-architect", "procedural-sonifier"]),
++    ("fidelity levels", V.FIDELITY, ["essay-narrative-architect"]),
++    ("epistemic tags", V.VALID_EPISTEMIC_TAGS, ["essay-narrative-architect"]),
++]
++for label, vocab, skills in contracts:
++    for sk in skills:
++        missing = covered(vocab, sk)
++        check(f"{sk} documents every {label} the validator accepts", not missing, f"missing: {missing}")
++
++bl = json.loads((SK / "essay-film-director/references/canon_blacklist.json").read_text(encoding="utf-8"))
++priming = [t for terms in bl["terms"].values() for t in terms] + bl["identifiers"]
++leaks = {n: [t for t in priming if V.term_re(t).search(text)] for n, text in doc.items()}
++leaks = {n: v for n, v in leaks.items() if v}
++check("no skill instruction contains a default reference or leftover identifier (templates stay placeholders)",
++      not leaks, str(leaks))
++check("retired cue 'calm_drop' is mentioned nowhere in the skills", all("calm_drop" not in t for t in doc.values()))
++
++failed = [n for n, ok in results if not ok]
++print(f"\n{len(results) - len(failed)}/{len(results)} checks passed")
++sys.exit(1 if failed else 0)

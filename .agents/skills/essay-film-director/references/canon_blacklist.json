@@ -1,0 +1,61 @@
+{
+  "_readme": [
+    "Default 'profound essay' references and leftovers from the film these skills were first derived from. They are not wrong, only overused: a model asked for a deep essay on ANY topic tends to reach for them.",
+    "'terms' entries pass only when the term appears in the user's topic string, or in blueprint.topic_native_terms AND a retrieved source's title or evidence text contains it. A Fibonacci essay may mention Fibonacci; a bakery essay may not.",
+    "'filler_phrases' and 'identifiers' are never waived.",
+    "This file belongs to the user. Agents must not edit it to make a validation pass. Add whatever you notice repeating across your own essays."
+  ],
+
+  "terms": {
+    "math_canon": [
+      "Mandelbrot", "Julia set", "Collatz", "Fourier", "epicycle", "stereographic",
+      "Riemann sphere", "Riemann", "Hopf", "Hipparchus", "Archimedes", "Sierpinski",
+      "Koch snowflake", "Cantor", "Lorenz attractor", "strange attractor", "logistic map",
+      "bifurcation diagram", "Zeno", "Game of Life", "Conway", "golden ratio", "Fibonacci",
+      "fractal", "self-similar", "self-similarity", "point at infinity", "Euler's identity",
+      "halting problem", "Godel", "Gödel", "Menger sponge", "Newton fractal", "polygon doubling"
+    ],
+    "science_canon": [
+      "butterfly effect", "Big Bang", "cosmic web", "double helix", "Schrodinger", "Schrödinger",
+      "edge of chaos", "Planck length", "ant colony", "murmuration", "tree of life",
+      "neuron", "synapse", "galaxy", "galaxies", "nebula"
+    ],
+    "philosophy_and_literature_canon": [
+      "Borges", "Library of Babel", "Hofstadter", "Escher", "strange loop", "ouroboros",
+      "turtles all the way down", "Plato", "allegory of the cave", "map is not the territory",
+      "Ship of Theseus", "Sisyphus", "Heraclitus", "eternal return", "eternal recurrence",
+      "Nietzsche", "infinite regress", "mise en abyme", "Droste", "Matryoshka",
+      "Russian doll", "hall of mirrors", "Wittgenstein"
+    ],
+    "visual_and_rhetorical_cliches": [
+      "point in a void", "single point", "glowing point", "warm point", "obsidian",
+      "concentric rings", "ripples in a pond", "the observer", "we are the loop",
+      "zoom forever", "all the way down", "infinite zoom"
+    ],
+    "original_reference_film": [
+      "The Point at Infinity", "Point at Infinity", "a loop · a universe · a mind",
+      "a loop, a universe, a mind", "one loop, one universe, one mind", "Ryan Allen"
+    ]
+  },
+
+  "filler_phrases": [
+    "today we will", "today we're going to", "in this video", "welcome back", "let's dive",
+    "let's explore", "have you ever wondered", "buckle up", "fun fact", "spoiler alert",
+    "stay tuned", "without further ado", "in conclusion", "to sum up", "as we all know",
+    "it turns out that", "here's the thing"
+  ],
+
+  "identifiers": [
+    "loop_close", "iteration_tick", "limit_converge", "zoom_descent", "manifold_flip",
+    "mosaic_dissolve", "bang_expansion", "whiteout_peak", "origin_point", "ortho_tilt",
+    "inset_magnifier", "stereographic_lift", "four_d_rotate", "calm_drop"
+  ],
+
+  "exact_match_banned": {
+    "refrains": ["again", "once more", "and again", "one more time"],
+    "chapter_label_tails": [
+      "THE POINT", "THE LOOP", "THE MACHINE", "THE BOUNDARY",
+      "THE INVERSION", "THE MIRROR", "THE RETURN"
+    ]
+  }
+}

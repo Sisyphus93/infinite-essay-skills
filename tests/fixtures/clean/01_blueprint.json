@@ -1,0 +1,214 @@
+{
+  "title": "TWELVE HOURS, TWENTY-FIVE MINUTES",
+  "subtitle": "the arithmetic of a tide",
+  "topic": "tidal power",
+  "slug": "tidal-power",
+  "mode": "narrated",
+  "target_duration_sec": 93,
+  "research_mode": "from_memory",
+  "sources": [],
+  "topic_native_terms": [
+    "tidal range",
+    "tidal barrage",
+    "sluice",
+    "slack water",
+    "spring tide",
+    "neap tide"
+  ],
+  "obvious_set": [
+    "clean energy future",
+    "moon pulls the ocean",
+    "untapped ocean power",
+    "Hoover Dam",
+    "waves crashing",
+    "glowing ocean",
+    "water droplet",
+    "single sine wave"
+  ],
+  "obvious_retained": [],
+  "archetype_candidates": [
+    {
+      "archetype": "anatomy",
+      "one_line": "Dissect one barrage cycle: container, converter, array, ledger."
+    },
+    {
+      "archetype": "stress_test",
+      "one_line": "Raise the load on one turbine until the physics says stop."
+    },
+    {
+      "archetype": "ledger_timeline",
+      "one_line": "Follow every tidal scheme since the first plant as a running tally."
+    }
+  ],
+  "narrative_archetype": "anatomy",
+  "closing_type": "tally",
+  "core_question": "How much of a tide can you afford to keep?",
+  "refrain": "slack water",
+  "domain_mechanisms": [
+    {
+      "id": "mech1",
+      "name": "Tide gauge record",
+      "role": "establish the scale and rhythm of the resource",
+      "fidelity": "real_data",
+      "model": "Plot observed hourly water level from a public tide-gauge API as luminous ribbons; compute a rolling 24 h max-min as the live range.",
+      "data_url": "https://api.tidesandcurrents.noaa.gov/api/prod/datagetter",
+      "source_ids": [],
+      "telemetry_metrics": [
+        {
+          "label": "LEVEL",
+          "unit": "m",
+          "range": [
+            0,
+            6
+          ]
+        },
+        {
+          "label": "RANGE_24H",
+          "unit": "m",
+          "range": [
+            0,
+            6
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mech2",
+      "name": "Barrage basin cycle",
+      "role": "show how a closed gate turns a tide into stored head",
+      "fidelity": "real_model",
+      "model": "A_b dh/dt = Cd*A_s*sqrt(2g|h_sea-h|)*sign(h_sea-h) with the gate open, dh/dt = 0 with the gate closed; sea level from two tidal constituents.",
+      "source_ids": [],
+      "telemetry_metrics": [
+        {
+          "label": "HEAD",
+          "unit": "m",
+          "range": [
+            0,
+            12
+          ]
+        },
+        {
+          "label": "BASIN",
+          "unit": "m",
+          "range": [
+            0,
+            12
+          ]
+        },
+        {
+          "label": "STORED",
+          "unit": "MWh",
+          "range": [
+            0,
+            500
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mech3",
+      "name": "Actuator disc sweep",
+      "role": "show why a turbine cannot take all of a stream's power",
+      "fidelity": "real_model",
+      "model": "Sweep induction factor a from 0 to 0.5; Cp = 4a(1-a)^2; wake speed ratio = 1-2a; mark the maximum at a = 1/3.",
+      "source_ids": [],
+      "telemetry_metrics": [
+        {
+          "label": "CP",
+          "unit": "",
+          "range": [
+            0,
+            0.6
+          ]
+        },
+        {
+          "label": "WAKE_RATIO",
+          "unit": "",
+          "range": [
+            0,
+            1
+          ]
+        },
+        {
+          "label": "POWER",
+          "unit": "kW/m^2",
+          "range": [
+            0,
+            40
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mech4",
+      "name": "Turbine row in a channel",
+      "role": "show how turbines starve each other",
+      "fidelity": "schematic",
+      "model": "Advect particles through a 2D channel; each turbine imposes a linearly expanding downstream velocity deficit; report array efficiency versus spacing.",
+      "source_ids": [],
+      "telemetry_metrics": [
+        {
+          "label": "SPACING",
+          "unit": "D",
+          "range": [
+            2,
+            12
+          ]
+        },
+        {
+          "label": "ARRAY_EFF",
+          "unit": "%",
+          "range": [
+            40,
+            100
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mech5",
+      "name": "Cycle energy ledger",
+      "role": "add up what survives from sea to grid",
+      "fidelity": "schematic",
+      "model": "Run one tide cycle through the basin and disc models, subtract sluice, turbine and grid losses stage by stage; loss fractions are illustrative round numbers.",
+      "source_ids": [],
+      "telemetry_metrics": [
+        {
+          "label": "IN",
+          "unit": "MWh",
+          "range": [
+            0,
+            500
+          ]
+        },
+        {
+          "label": "OUT",
+          "unit": "MWh",
+          "range": [
+            0,
+            500
+          ]
+        }
+      ]
+    }
+  ],
+  "visual_language": {
+    "primary_accent": "#4FA3FF",
+    "secondary_accent": "#F2B25C",
+    "preferred_visual_families": [
+      "time_series_spectral",
+      "spatial_schematic",
+      "continuous_field",
+      "agent_swarm",
+      "flow_ledger"
+    ]
+  },
+  "sonic_palette": {
+    "mood": "patient",
+    "root_note": "E2",
+    "scale_mode": "aeolian",
+    "timbre_family": "bowed_string",
+    "base_bpm": 60
+  }
+}

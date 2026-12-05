@@ -1,0 +1,402 @@
+{
+  "acts": [
+    {
+      "act_id": "act_0",
+      "hud_chapter_label": "01 : THE RANGE",
+      "mood": "patient",
+      "chord_root": "E2",
+      "beats": [
+        {
+          "beat_id": "act_0_beat_01",
+          "mechanism_id": "mech1",
+          "visual_model": "time_series_spectral",
+          "headline": "Twice a day",
+          "subheadline": "",
+          "visual_directive": "A real tide-gauge record scrolls as luminous ribbons; a waterline marker climbs and falls with it while the HUD level readout ticks.",
+          "telemetry_metrics": [
+            "LEVEL",
+            "RANGE_24H"
+          ],
+          "vo_text": "Twice a day, the sea climbs a wall.",
+          "lead_in_sec": 1.6,
+          "hold_after_sec": 1.0,
+          "footnote": "Principal lunar semidiurnal tide: period about 12.42 hours — unchecked",
+          "epistemic_tag": "unchecked",
+          "source_ids": [],
+          "transition_in": "fade_from_black",
+          "audio_cue": "calm_entry"
+        },
+        {
+          "beat_id": "act_0_beat_02",
+          "mechanism_id": "mech1",
+          "visual_model": "time_series_spectral",
+          "headline": "Sixteen metres",
+          "subheadline": "",
+          "visual_directive": "The ribbons stretch vertically to a scale bar labelled in metres; the live 24-hour range readout climbs towards its maximum.",
+          "telemetry_metrics": [
+            "LEVEL",
+            "RANGE_24H"
+          ],
+          "vo_text": "Sixteen metres, in the Bay of Fundy.",
+          "lead_in_sec": 1.2,
+          "hold_after_sec": 1.2,
+          "footnote": "Tidal range up to about 16 m, Bay of Fundy — unchecked",
+          "epistemic_tag": "unchecked",
+          "source_ids": [],
+          "transition_in": "time_scrub",
+          "audio_cue": "swell_peak"
+        },
+        {
+          "beat_id": "act_0_beat_03",
+          "mechanism_id": "mech1",
+          "visual_model": "time_series_spectral",
+          "headline": "Spring, then neap",
+          "subheadline": "",
+          "visual_directive": "Ribbon amplitude swells and shrinks over a fortnight of record; the envelope of highs and lows is traced as two thin lines.",
+          "telemetry_metrics": [
+            "RANGE_24H"
+          ],
+          "vo_text": "Spring, then neap.",
+          "lead_in_sec": 1.0,
+          "hold_after_sec": 2.0,
+          "footnote": "Spring-neap cycle repeats about every 14.8 days — unchecked",
+          "epistemic_tag": "unchecked",
+          "source_ids": [],
+          "transition_in": "match_cut",
+          "audio_cue": "quiet_breath"
+        }
+      ]
+    },
+    {
+      "act_id": "act_1",
+      "hud_chapter_label": "02 : THE BASIN",
+      "mood": "deliberate",
+      "chord_root": "E2",
+      "beats": [
+        {
+          "beat_id": "act_1_beat_01",
+          "mechanism_id": "mech2",
+          "visual_model": "spatial_schematic",
+          "headline": "Close the gate",
+          "subheadline": "",
+          "visual_directive": "Cross-section: a sluice gate drops; the basin level freezes while the sea outside begins to fall.",
+          "telemetry_metrics": [
+            "HEAD",
+            "BASIN"
+          ],
+          "vo_text": "Close a gate at high water.",
+          "lead_in_sec": 1.4,
+          "hold_after_sec": 0.6,
+          "footnote": "",
+          "epistemic_tag": "",
+          "source_ids": [],
+          "transition_in": "camera_pan",
+          "audio_cue": "state_shift"
+        },
+        {
+          "beat_id": "act_1_beat_02",
+          "mechanism_id": "mech2",
+          "visual_model": "spatial_schematic",
+          "headline": "Slack water",
+          "subheadline": "",
+          "visual_directive": "The sea level outside keeps falling in silence; a hairline marks the growing level difference.",
+          "telemetry_metrics": [
+            "HEAD"
+          ],
+          "vo_text": "Slack water.",
+          "lead_in_sec": 0.8,
+          "hold_after_sec": 2.2,
+          "footnote": "",
+          "epistemic_tag": "",
+          "source_ids": [],
+          "transition_in": "match_cut",
+          "audio_cue": "quiet_breath"
+        },
+        {
+          "beat_id": "act_1_beat_03",
+          "mechanism_id": "mech2",
+          "visual_model": "spatial_schematic",
+          "headline": "Head builds",
+          "subheadline": "",
+          "visual_directive": "Two level lines diverge; the gap between them is shaded and its height printed in the HUD.",
+          "telemetry_metrics": [
+            "HEAD",
+            "BASIN"
+          ],
+          "vo_text": "The sea drops. The basin keeps its height.",
+          "lead_in_sec": 1.2,
+          "hold_after_sec": 0.8,
+          "footnote": "",
+          "epistemic_tag": "",
+          "source_ids": [],
+          "transition_in": "match_cut",
+          "audio_cue": "tension_rise",
+          "computed_by_simulation": true
+        },
+        {
+          "beat_id": "act_1_beat_04",
+          "mechanism_id": "mech2",
+          "visual_model": "spatial_schematic",
+          "headline": "Open the sluice",
+          "subheadline": "",
+          "visual_directive": "The gate lifts; water accelerates through it and the stored-energy counter falls as the basin drains.",
+          "telemetry_metrics": [
+            "BASIN",
+            "STORED"
+          ],
+          "vo_text": "Open the sluice. The head becomes power.",
+          "lead_in_sec": 1.2,
+          "hold_after_sec": 1.0,
+          "footnote": "Energy per fill about half of density times g times area times range squared — unchecked",
+          "epistemic_tag": "unchecked",
+          "source_ids": [],
+          "transition_in": "match_cut",
+          "audio_cue": "burst",
+          "computed_by_simulation": true
+        }
+      ]
+    },
+    {
+      "act_id": "act_2",
+      "hud_chapter_label": "03 : THE DISC",
+      "mood": "tense",
+      "chord_root": "G2",
+      "beats": [
+        {
+          "beat_id": "act_2_beat_01",
+          "mechanism_id": "mech3",
+          "visual_model": "continuous_field",
+          "headline": "One limit",
+          "subheadline": "",
+          "visual_directive": "Streamlines pass through a disc; the flow slows behind it as the induction factor sweeps upward.",
+          "telemetry_metrics": [
+            "CP",
+            "WAKE_RATIO"
+          ],
+          "vo_text": "A turbine cannot take it all.",
+          "lead_in_sec": 1.4,
+          "hold_after_sec": 0.8,
+          "footnote": "Betz limit: at most 16/27 of stream power — unchecked",
+          "epistemic_tag": "unchecked",
+          "source_ids": [],
+          "transition_in": "zoom_focus",
+          "audio_cue": "tension_rise"
+        },
+        {
+          "beat_id": "act_2_beat_02",
+          "mechanism_id": "mech3",
+          "visual_model": "continuous_field",
+          "headline": "Never more",
+          "subheadline": "",
+          "visual_directive": "The power coefficient curve peaks and a hairline marks the maximum.",
+          "telemetry_metrics": [
+            "CP"
+          ],
+          "vo_text": "Never more.",
+          "lead_in_sec": 0.8,
+          "hold_after_sec": 2.4,
+          "footnote": "",
+          "epistemic_tag": "",
+          "source_ids": [],
+          "transition_in": "match_cut",
+          "audio_cue": "converge",
+          "computed_by_simulation": true
+        },
+        {
+          "beat_id": "act_2_beat_03",
+          "mechanism_id": "mech3",
+          "visual_model": "continuous_field",
+          "headline": "Cubed",
+          "subheadline": "",
+          "visual_directive": "A second, faster stream is drawn beside the first; the power readouts differ by a factor the HUD prints.",
+          "telemetry_metrics": [
+            "POWER"
+          ],
+          "vo_text": "Double the current, and the power multiplies eightfold.",
+          "lead_in_sec": 1.2,
+          "hold_after_sec": 0.8,
+          "footnote": "Same momentum theory as wind turbines — structural analogy, not identity",
+          "epistemic_tag": "analogy",
+          "source_ids": [],
+          "transition_in": "cross_dissolve",
+          "audio_cue": "impact_drop"
+        }
+      ]
+    },
+    {
+      "act_id": "act_3",
+      "hud_chapter_label": "04 : THE ARRAY",
+      "mood": "crowded",
+      "chord_root": "G2",
+      "beats": [
+        {
+          "beat_id": "act_3_beat_01",
+          "mechanism_id": "mech4",
+          "visual_model": "agent_swarm",
+          "headline": "Shadows",
+          "subheadline": "",
+          "visual_directive": "Particles stream through a channel; a downstream turbine dims as it enters the wake of the first.",
+          "telemetry_metrics": [
+            "SPACING",
+            "ARRAY_EFF"
+          ],
+          "vo_text": "Turbines shadow their neighbours.",
+          "lead_in_sec": 1.2,
+          "hold_after_sec": 0.6,
+          "footnote": "",
+          "epistemic_tag": "",
+          "source_ids": [],
+          "transition_in": "camera_pullback",
+          "audio_cue": "diverge"
+        },
+        {
+          "beat_id": "act_3_beat_02",
+          "mechanism_id": "mech4",
+          "visual_model": "agent_swarm",
+          "headline": "Room to recover",
+          "subheadline": "",
+          "visual_directive": "Turbine spacing slides wider; the wake gap fills in and the array efficiency readout climbs.",
+          "telemetry_metrics": [
+            "SPACING",
+            "ARRAY_EFF"
+          ],
+          "vo_text": "Space them apart, and the sea recovers.",
+          "lead_in_sec": 1.4,
+          "hold_after_sec": 0.8,
+          "footnote": "Wake deficit after the Jensen model, simplified here — unchecked",
+          "epistemic_tag": "unchecked",
+          "source_ids": [],
+          "transition_in": "match_cut",
+          "audio_cue": "converge",
+          "computed_by_simulation": true
+        },
+        {
+          "beat_id": "act_3_beat_03",
+          "mechanism_id": "mech4",
+          "visual_model": "agent_swarm",
+          "headline": "Spacing is cost",
+          "subheadline": "",
+          "visual_directive": "A cable-length counter grows as the turbines spread; it ends next to the efficiency readout.",
+          "telemetry_metrics": [
+            "SPACING"
+          ],
+          "vo_text": "Spacing is cost.",
+          "lead_in_sec": 1.0,
+          "hold_after_sec": 2.0,
+          "footnote": "",
+          "epistemic_tag": "",
+          "source_ids": [],
+          "transition_in": "cross_dissolve",
+          "audio_cue": "pulse_tick"
+        }
+      ]
+    },
+    {
+      "act_id": "act_4",
+      "hud_chapter_label": "05 : THE LEDGER",
+      "mood": "settling",
+      "chord_root": "E2",
+      "beats": [
+        {
+          "beat_id": "act_4_beat_01",
+          "mechanism_id": "mech5",
+          "visual_model": "flow_ledger",
+          "headline": "What survives",
+          "subheadline": "",
+          "visual_directive": "A single band of energy enters from the left carrying the cycle's stored total.",
+          "telemetry_metrics": [
+            "IN"
+          ],
+          "vo_text": "Count what survives.",
+          "lead_in_sec": 1.0,
+          "hold_after_sec": 1.8,
+          "footnote": "",
+          "epistemic_tag": "",
+          "source_ids": [],
+          "transition_in": "cross_dissolve",
+          "audio_cue": "calm_entry"
+        },
+        {
+          "beat_id": "act_4_beat_02",
+          "mechanism_id": "mech5",
+          "visual_model": "flow_ledger",
+          "headline": "Three losses",
+          "subheadline": "",
+          "visual_directive": "The band narrows in three steps; each loss peels away as a thin labelled branch.",
+          "telemetry_metrics": [
+            "IN",
+            "OUT"
+          ],
+          "vo_text": "The sea gives. The gate, the turbine, the grid all take a share.",
+          "lead_in_sec": 1.2,
+          "hold_after_sec": 0.8,
+          "footnote": "",
+          "epistemic_tag": "",
+          "source_ids": [],
+          "transition_in": "match_cut",
+          "audio_cue": "pulse_tick",
+          "computed_by_simulation": true
+        },
+        {
+          "beat_id": "act_4_beat_03",
+          "mechanism_id": "mech5",
+          "visual_model": "flow_ledger",
+          "headline": "Years in service",
+          "subheadline": "",
+          "visual_directive": "The remaining band is labelled with the plant's rated capacity and its years in service.",
+          "telemetry_metrics": [
+            "OUT"
+          ],
+          "vo_text": "La Rance has run since 1966.",
+          "lead_in_sec": 1.2,
+          "hold_after_sec": 0.8,
+          "footnote": "La Rance tidal barrage: in service since 1966, rated 240 MW — unchecked",
+          "epistemic_tag": "unchecked",
+          "source_ids": [],
+          "transition_in": "match_cut",
+          "audio_cue": "swell_peak"
+        },
+        {
+          "beat_id": "act_4_beat_04",
+          "mechanism_id": "mech5",
+          "visual_model": "flow_ledger",
+          "headline": "The unbuilt",
+          "subheadline": "",
+          "visual_directive": "A second, ghosted band appears beside the first and does not reach the grid.",
+          "telemetry_metrics": [
+            "IN",
+            "OUT"
+          ],
+          "vo_text": "Swansea's lagoon was never built.",
+          "lead_in_sec": 1.0,
+          "hold_after_sec": 1.0,
+          "footnote": "UK government declined support for the Swansea Bay lagoon in 2018 — unchecked",
+          "epistemic_tag": "unchecked",
+          "source_ids": [],
+          "transition_in": "match_cut",
+          "audio_cue": "diverge"
+        },
+        {
+          "beat_id": "act_4_beat_05",
+          "mechanism_id": "mech5",
+          "visual_model": "flow_ledger",
+          "headline": "Still argued",
+          "subheadline": "",
+          "visual_directive": "Both bands fade to thin outlines; the ledger total is left standing with its last line blank.",
+          "telemetry_metrics": [
+            "IN",
+            "OUT"
+          ],
+          "vo_text": "Whether an estuary should pay for it is still argued.",
+          "lead_in_sec": 1.4,
+          "hold_after_sec": 2.6,
+          "footnote": "Ecological cost of closing an estuary with a barrage — still an open question",
+          "epistemic_tag": "open_question",
+          "source_ids": [],
+          "transition_in": "cross_dissolve",
+          "audio_cue": "quiet_breath"
+        }
+      ]
+    }
+  ]
+}

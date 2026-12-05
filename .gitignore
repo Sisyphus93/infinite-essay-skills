@@ -46,3 +46,6 @@ Thumbs.db
 /educational_animation_guide.md
 /gameplay improvments.png
 /vending-machine-secret/
+
+# Test scratch
+tests/**/__pycache__/
