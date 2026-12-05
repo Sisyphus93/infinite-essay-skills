@@ -4,9 +4,9 @@ workspace/
 # Rendered frames
 frames/
 **/frames/
-preview/
 **/preview/
 frame_*.png
+!/preview/
 
 # Audio deliverables and intermediates
 audio/
@@ -49,3 +49,6 @@ Thumbs.db
 
 # Test scratch
 tests/**/__pycache__/
+
+# Film preview: the player page and its data are source; the MP4 is a build artifact
+/preview/*.mp4

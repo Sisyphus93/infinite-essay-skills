@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>THE SUM OF THE TWO BEFORE IT · Fibonacci numbers</title>
+<style>
+  :root{
+    --void:#07080B; --ink:#E8EAEE; --muted:#72798A; --gold:#E8B54D; --teal:#5FD9C9;
+    --mono:"JetBrains Mono","IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+    --disp:"Space Grotesk","Inter",system-ui,-apple-system,sans-serif;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0;background:var(--void);color:var(--ink);font-family:var(--disp);overflow:hidden}
+  .wrap{height:100%;display:flex;flex-direction:column}
+  header{display:flex;align-items:flex-start;justify-content:space-between;padding:13px 22px;
+    border-bottom:1px solid rgba(232,234,238,.07)}
+  .title{font:600 12.5px/1.2 var(--mono);letter-spacing:.19em;text-transform:uppercase}
+  .chapter{font:400 10.5px/1.7 var(--mono);letter-spacing:.15em;color:var(--muted);margin-top:6px}
+  .right{font:400 10.5px/1.8 var(--mono);letter-spacing:.12em;color:var(--muted);text-align:right}
+  .right b{color:var(--ink);font-weight:500}
+  main{flex:1;display:flex;min-height:0}
+  .stagewrap{position:relative;flex:1;min-width:0;background:#000;display:flex}
+  video{width:100%;height:100%;object-fit:contain;background:#000;display:block}
+  .subs{position:absolute;left:50%;bottom:6.5%;transform:translateX(-50%);width:72%;max-width:1100px;
+    text-align:center;pointer-events:none;transition:opacity .35s ease}
+  .subs .ln{font:500 clamp(17px,1.65vw,27px)/1.45 var(--disp);color:#F6F7F9;letter-spacing:.005em;
+    text-shadow:0 2px 22px #000,0 0 3px #000,0 0 1px #000}
+  .subs .fn{font:400 clamp(9px,.75vw,11px)/1.6 var(--mono);letter-spacing:.10em;color:#9AA0AE;
+    margin-top:9px;text-shadow:0 1px 10px #000}
+  aside{width:326px;flex:none;border-left:1px solid rgba(232,234,238,.07);display:flex;flex-direction:column;
+    font-family:var(--mono);font-size:11px;color:var(--muted);overflow:hidden}
+  .panel{padding:15px 18px;border-bottom:1px solid rgba(232,234,238,.055)}
+  .panel h2{font:500 9.5px/1 var(--mono);letter-spacing:.24em;color:var(--muted);margin:0 0 11px;text-transform:uppercase}
+  .fn{display:flex;align-items:baseline;gap:9px}
+  .fn b{font:600 30px/1 var(--disp);color:var(--gold);letter-spacing:.01em}
+  .fn span{font:400 10px/1 var(--mono);color:var(--muted);letter-spacing:.1em}
+  .bars{display:flex;align-items:flex-end;gap:2px;height:44px;margin-top:13px}
+  .bars i{flex:1;background:rgba(232,181,77,.16);border-top:1px solid rgba(232,181,77,.55);transition:background .25s}
+  .labels{display:flex;gap:2px;margin-top:4px}
+  .labels span{flex:1;text-align:center;font-size:7px;color:#464d5e}
+  #headline{font:500 15px/1.4 var(--disp);color:#DDE1E8;min-height:44px}
+  #sub2{font:400 10.5px/1.6 var(--mono);color:var(--muted);margin-top:4px;letter-spacing:.06em}
+  dl{display:grid;grid-template-columns:auto 1fr;gap:7px 12px;margin:0;align-items:baseline}
+  dt{color:#565d6f;font-size:9.5px;letter-spacing:.11em}
+  dd{margin:0;color:var(--ink);font-size:10.5px;letter-spacing:.02em}
+  .badge{border:1px solid var(--teal);color:var(--teal);padding:1px 6px;font-size:8.5px;letter-spacing:.15em;border-radius:2px}
+  .chapters{overflow:auto;flex:1;padding:6px 0}
+  .chapters button{all:unset;display:flex;gap:11px;width:100%;padding:7px 18px;cursor:pointer;
+    font:400 10px/1.5 var(--mono);letter-spacing:.07em;color:#7d8496;border-left:2px solid transparent}
+  .chapters button:hover{background:rgba(232,234,238,.035);color:var(--ink)}
+  .chapters button.on{color:var(--ink);border-left-color:var(--gold);background:rgba(232,181,77,.055)}
+  .chapters button b{color:var(--gold);font-weight:500;min-width:17px}
+  footer{padding:7px 22px;border-top:1px solid rgba(232,234,238,.07);
+    font:400 9px/1.7 var(--mono);letter-spacing:.1em;color:#454c5c;display:flex;justify-content:space-between;gap:18px}
+  .hint{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(7,8,11,.55);
+    backdrop-filter:blur(2px);cursor:pointer}
+  .hint div{text-align:center}
+  .hint .play{width:66px;height:66px;border:1px solid rgba(232,181,77,.7);border-radius:50%;
+    display:flex;align-items:center;justify-content:center;margin:0 auto 14px}
+  .hint .play:after{content:"";display:block;width:0;height:0;margin-left:4px;
+    border-left:15px solid var(--gold);border-top:9px solid transparent;border-bottom:9px solid transparent}
+  .hint p{font:400 10px/1.8 var(--mono);letter-spacing:.18em;color:#9AA0AE;margin:0}
+  @media (max-width:920px){ aside{display:none} .title{font-size:10.5px} }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <div class="title">The Sum of the Two Before It</div>
+      <div class="chapter" id="chapter">01 : THE FENCED GARDEN</div>
+    </div>
+    <div class="right">
+      <div><b id="tc">00:00</b> / <span id="dur">05:51</span></div>
+      <div>6 acts · 57 beats · score &amp; narration track</div>
+    </div>
+  </header>
+  <main>
+    <div class="stagewrap">
+      <video id="v" src="final_essay.mp4" preload="auto" playsinline crossorigin="anonymous"></video>
+      <div class="subs" id="subs"><div class="ln" id="ln"></div><div class="fn" id="fnsub"></div></div>
+      <div class="hint" id="hint"><div><div class="play"></div><p>PLAY THE FILM</p></div></div>
+    </div>
+    <aside>
+      <div class="panel">
+        <h2>Live count · F(n)</h2>
+        <div class="fn"><b id="fnum">1</b><span id="fidx">n = 2</span></div>
+        <div class="bars" id="bars"></div>
+        <div class="labels" id="labels"></div>
+      </div>
+      <div class="panel">
+        <h2>Now on screen</h2>
+        <div id="headline">—</div>
+        <div id="sub2"></div>
+      </div>
+      <div class="panel">
+        <h2>Beat telemetry</h2>
+        <dl>
+          <dt>BEAT</dt><dd id="beat">—</dd>
+          <dt>CHAPTER</dt><dd id="chapshort">—</dd>
+          <dt>MODEL</dt><dd id="mech">—</dd>
+          <dt>FIDELITY</dt><dd id="fid">measured</dd>
+        </dl>
+      </div>
+      <div class="panel chapters" id="chapters" style="border-bottom:none"></div>
+    </aside>
+  </main>
+  <footer>
+    <span>Procedural film · 10,525 frames · every number computed in Python · score synthesised from per-frame telemetry</span>
+    <span id="srcnote">source rail: MathWorld · Wikipedia · MacTutor</span>
+  </footer>
+</div>
+<script>
+const V=document.getElementById('v'), $=id=>document.getElementById(id);
+const FIB=[0,1]; for(let i=2;i<24;i++) FIB.push(FIB[i-1]+FIB[i-2]);
+let TL=null, NR=null;
+const fmt=t=>{ if(!isFinite(t))return '--:--'; const m=Math.floor(t/60),s=Math.floor(t%60); return String(m).padStart(2,'0')+':'+String(s).padStart(2,'0');};
+
+async function boot(){
+  try{ TL=await (await fetch('timeline.json')).json(); }catch(e){}
+  try{ NR=await (await fetch('narration.json')).json(); }catch(e){}
+  if(TL){
+    const box=$('chapters');
+    TL.acts.forEach((a,i)=>{
+      const b=document.createElement('button');
+      const t=a.hud_chapter_label.split(' : ')[1];
+      b.innerHTML=`<b>${String(i+1).padStart(2,'0')}</b><span>${t}</span>`;
+      b.dataset.act=a.act_id;
+      b.onclick=()=>{ V.currentTime=a.start_frame/TL.fps+0.02; V.play(); };
+      box.appendChild(b);
+    });
+    for(let i=2;i<=13;i++){
+      const el=document.createElement('i');
+      el.style.height=Math.max(3,42*Math.log10(FIB[i]+1)/Math.log10(FIB[13]+1))+'px';
+      $('bars').appendChild(el);
+      const s=document.createElement('span'); s.textContent=FIB[i]; $('labels').appendChild(s);
+    }
+  }
+  V.addEventListener('loadedmetadata',()=>{$('dur').textContent=fmt(V.duration);});
+  V.addEventListener('timeupdate',tick);
+  $('hint').onclick=()=>{ $('hint').style.display='none'; V.play(); };
+  V.addEventListener('play',()=>{$('hint').style.display='none';});
+  tick();
+}
+
+function tick(){
+  const t=V.currentTime; $('tc').textContent=fmt(t);
+  if(NR){
+    const line=NR.lines.find(l=>t>=l.t0-0.05 && t<=l.t1+0.55);
+    if(line){
+      $('ln').textContent=line.text;
+      $('fnsub').textContent=line.footnote||'';
+      $('subs').style.opacity=1;
+      if(line.footnote) $('srcnote').textContent=line.footnote;
+    } else { $('subs').style.opacity=0; }
+  }
+  if(!TL) return;
+  const fps=TL.fps, f=Math.round(t*fps);
+  let beat=TL.beats[0], bi=0;
+  for(let i=0;i<TL.beats.length;i++){ if(f>=TL.beats[i].start_frame && f<TL.beats[i].end_frame){ beat=TL.beats[i]; bi=i; break; } }
+  const act=TL.acts.find(a=>a.act_id===beat.act_id);
+  if(act) $('chapter').textContent=act.hud_chapter_label;
+  $('chapshort').textContent=act?act.hud_chapter_label.split(' : ')[1].toLowerCase():'—';
+  $('beat').textContent=String(bi+1).padStart(2,'0')+' / '+TL.beats.length;
+  $('mech').textContent=beat.mechanism_id;
+  $('headline').textContent=beat.headline||'';
+  $('sub2').textContent=beat.subheadline||'';
+  $('fid').innerHTML=beat.fidelity_badge?`<span class="badge">${beat.fidelity_badge}</span>`:'measured';
+  const p=clamp(t/(TL.total_frames/fps)), n=Math.min(21,Math.max(2,Math.round(2+p*19)));
+  $('fnum').textContent=FIB[n].toLocaleString(); $('fidx').textContent='n = '+n;
+  [...$('bars').children].forEach((bar,i)=>{ bar.style.background=i+2<=n?'rgba(232,181,77,.55)':'rgba(232,181,77,.13)'; });
+  document.querySelectorAll('.chapters button').forEach(b=>b.classList.toggle('on', act && b.dataset.act===act.act_id));
+}
+const clamp=(x,a=0,b=1)=>Math.max(a,Math.min(b,x));
+boot();
+</script>
+</body>
+</html>

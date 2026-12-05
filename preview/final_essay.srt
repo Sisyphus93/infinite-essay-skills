@@ -1,0 +1,227 @@
+1
+00:00:01,900 --> 00:00:04,067
+Start with two. One. One.
+
+2
+00:00:06,267 --> 00:00:07,767
+Add them. Two.
+
+3
+00:00:10,067 --> 00:00:14,400
+Now add the two before it. Three. Five. Eight. Thirteen.
+
+4
+00:00:17,100 --> 00:00:21,433
+In 1202, Leonardo of Pisa wrote a book of arithmetic.
+
+5
+00:00:23,733 --> 00:00:28,967
+Inside it, a puzzle. A pair of rabbits in a walled garden.
+
+6
+00:00:31,367 --> 00:00:37,033
+Each month, every grown pair makes a pair. The young wait one month.
+
+7
+00:00:39,333 --> 00:00:42,367
+Twelve months. One hundred and forty-four pairs.
+
+8
+00:00:44,767 --> 00:00:47,367
+The rabbits were never the point.
+
+9
+00:00:51,267 --> 00:00:55,167
+Before Pisa, poets in India had already counted this.
+
+10
+00:00:57,267 --> 00:01:00,733
+A drum can mark one beat, or two.
+
+11
+00:01:02,733 --> 00:01:05,767
+Count every rhythm of ten beats. Eighty-nine.
+
+12
+00:01:08,467 --> 00:01:11,500
+Now a board. Two rows, ten columns.
+
+13
+00:01:13,300 --> 00:01:14,800
+Eighty-nine tilings.
+
+14
+00:01:17,100 --> 00:01:18,833
+Same number. Different costume.
+
+15
+00:01:22,333 --> 00:01:27,100
+A choice at the end, or a choice one step back.
+
+16
+00:01:29,800 --> 00:01:33,700
+Every term is the total of two smaller worlds.
+
+17
+00:01:36,900 --> 00:01:39,067
+Now turn the ledger around.
+
+18
+00:01:41,467 --> 00:01:44,500
+Sixty-four is fifty-five, plus eight, plus one.
+
+19
+00:01:46,700 --> 00:01:49,300
+No two neighbours. One address only.
+
+20
+00:01:52,000 --> 00:01:56,333
+Every integer in the universe lives at exactly one address.
+
+21
+00:01:59,833 --> 00:02:03,300
+There is a formula that needs no stepping.
+
+22
+00:02:05,500 --> 00:02:08,967
+One power grows. The other shrinks to nothing.
+
+23
+00:02:11,467 --> 00:02:14,933
+Divide each term by the one before it.
+
+24
+00:02:17,033 --> 00:02:20,500
+The ratios climb toward phi. They never arrive.
+
+25
+00:02:23,800 --> 00:02:27,700
+One, plus one over one, plus one over one.
+
+26
+00:02:30,100 --> 00:02:34,867
+It is the slowest way an irrational number can be approached.
+
+27
+00:02:37,767 --> 00:02:39,267
+Leaves take turns.
+
+28
+00:02:41,767 --> 00:02:46,533
+Beech turns half a circle. Hazel, a third. Oak, two fifths.
+
+29
+00:02:48,733 --> 00:02:51,333
+Sunflower, three eighths. Willow, five thirteenths.
+
+30
+00:02:54,133 --> 00:02:58,467
+Each new leaf forms where the shoot is least crowded.
+
+31
+00:03:01,067 --> 00:03:03,667
+One hundred thirty-seven point five degrees.
+
+32
+00:03:06,267 --> 00:03:09,733
+Thirty-four arms turn one way, fifty-five the other.
+
+33
+00:03:12,333 --> 00:03:15,367
+The plant does not compute. It crowds.
+
+34
+00:03:18,767 --> 00:03:20,500
+Now the difficult part.
+
+35
+00:03:23,000 --> 00:03:28,233
+With a free centre and a free scale, it fits almost anything.
+
+36
+00:03:30,933 --> 00:03:34,400
+The habit is real. The legend is not.
+
+37
+00:03:37,900 --> 00:03:39,633
+Some terms are prime.
+
+38
+00:03:41,833 --> 00:03:45,300
+Two. Three. Five. Thirteen. Eighty-nine. Two hundred thirty-three.
+
+39
+00:03:47,700 --> 00:03:51,167
+Nineteen breaks it. Thirty-seven times one hundred thirteen.
+
+40
+00:03:53,967 --> 00:03:58,733
+The largest proved Fibonacci prime has forty-two thousand and twenty-nine digits.
+
+41
+00:04:01,133 --> 00:04:03,733
+Are there infinitely many? Nobody knows.
+
+42
+00:04:07,533 --> 00:04:11,433
+Fold the numbers into remainders, and the sequence loops.
+
+43
+00:04:13,733 --> 00:04:17,200
+Modulo three, the loop closes in eight steps.
+
+44
+00:04:19,800 --> 00:04:24,133
+The length of each loop is still not fully understood.
+
+45
+00:04:27,233 --> 00:04:30,267
+Euclid's algorithm, given neighbouring terms, never hurries.
+
+46
+00:04:32,667 --> 00:04:34,833
+Eleven divisions to reach one.
+
+47
+00:04:38,033 --> 00:04:41,067
+So try to break it. Start anywhere.
+
+48
+00:04:43,267 --> 00:04:46,300
+Seven and two. Nine. Eleven. Twenty. Thirty-one.
+
+49
+00:04:48,500 --> 00:04:51,533
+Watch what every one of them does.
+
+50
+00:04:53,833 --> 00:04:57,300
+Every seed pair bends toward the same ratio.
+
+51
+00:05:00,300 --> 00:05:05,067
+Phi is not hidden in the sequence. It is in addition.
+
+52
+00:05:08,567 --> 00:05:13,333
+Fibonacci did not find a code. He wrote down a habit.
+
+53
+00:05:16,733 --> 00:05:21,067
+This film is ten thousand nine hundred forty-six frames long.
+
+54
+00:05:23,667 --> 00:05:28,433
+Six thousand seven hundred sixty-five, plus four thousand one hundred eighty-one.
+
+55
+00:05:30,833 --> 00:05:34,733
+Two before it, again. And the two before those.
+
+56
+00:05:37,833 --> 00:05:42,167
+It was never special. It was always what addition does.
+
+57
+00:05:46,067 --> 00:05:48,233
+Start with two. One. One.
